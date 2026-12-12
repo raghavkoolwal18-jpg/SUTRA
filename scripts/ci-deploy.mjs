@@ -156,7 +156,7 @@ function deployFunctions(ref) {
   for (const fn of FUNCTIONS) {
     console.log(`Deploying function ${fn}`);
     try {
-      execFileSync("supabase", ["functions", "deploy", fn, "--project-ref", ref, "--no-verify-jwt", "--use-api"], { stdio: "inherit" });
+      execFileSync("supabase", ["functions", "deploy", fn, "--project-ref", ref, "--no-verify-jwt", "--use-api", "--yes"], { stdio: "inherit" });
     } catch {
       fail(`Deploying the ${fn} function failed (see the log above).`);
     }
