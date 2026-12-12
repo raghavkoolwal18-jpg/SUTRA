@@ -115,6 +115,19 @@ alter table supabase_migrations.schema_migrations add column if not exists name 
   return applied;
 }
 
+/** The scheduler needs pg_cron and pg_net (Supabase offers both; the migration only notes it if creating them failed). */
+async function ensureExtensions(ref) {
+  const have = async () => new Set(((await sql(ref, "select extname from pg_extension where extname in ('pg_cron', 'pg_net')")) ?? []).map((e) => e.extname));
+  let ext = await have();
+  if (!ext.has("pg_cron")) await sql(ref, "create extension if not exists pg_cron with schema pg_catalog").catch((e) => console.log(`pg_cron: ${e.message}`));
+  if (!ext.has("pg_net")) await sql(ref, "create extension if not exists pg_net with schema extensions").catch((e) => console.log(`pg_net: ${e.message}`));
+  ext = await have();
+  if (!ext.has("pg_cron") || !ext.has("pg_net")) {
+    fail("The scheduler needs the pg_cron and pg_net extensions. Turn them on in Supabase → Database → Extensions, then run the deploy again.");
+  }
+  console.log("Extensions: pg_cron and pg_net are on");
+}
+
 /** Function secrets: a random encryption key for stored tokens (kept once set), and the server key if legacy keys are off. */
 async function setSecrets(ref, keys) {
   const existing = new Set(((await sb(`/projects/${ref}/secrets`)) ?? []).map((s) => s.name));
@@ -236,6 +249,7 @@ async function main() {
   has_table_privilege('authenticated', 'public.app_secrets', 'select') as secrets_exposed`);
   const r = rights?.[0] ?? {};
   if (!r.owner_ok || !r.server_ok || r.secrets_exposed) fail(`Database access rights are wrong: ${JSON.stringify(r)}`);
+  await ensureExtensions(ref);
 
   const keys = await apiKeys(ref);
   const added = await setSecrets(ref, keys);
