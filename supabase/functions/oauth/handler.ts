@@ -46,7 +46,7 @@ function page(title: string, text: string, redirect?: string): Response {
 export async function handler(req: Request): Promise<Response> {
   const url = new URL(req.url);
   const settings = await getSettings();
-  const back = settings.app_url ? `${settings.app_url.replace(/\/$/, "")}/settings#senders` : undefined;
+  const back = settings.app_url ? `${settings.app_url.replace(/\/$/, "")}/settings#mailboxes` : undefined;
   try {
     const err = url.searchParams.get("error");
     if (err) throw new HttpError(400, url.searchParams.get("error_description") ?? err);
