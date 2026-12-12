@@ -2,8 +2,9 @@
 // service key; APP_ENCRYPTION_KEY is set once with `supabase secrets set`.
 export const SUPABASE_URL = (Deno.env.get("SUPABASE_URL") ?? "").replace(/\/$/, "");
 
-export const SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ??
-  Deno.env.get("SB_SECRET_KEY") ??
+// SB_SECRET_KEY is set by the deploy when the project has its legacy (JWT) keys turned off.
+export const SERVICE_KEY = Deno.env.get("SB_SECRET_KEY") ??
+  Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ??
   "";
 
 // Used to encrypt stored tokens. Falls back to the service key so a fresh project
