@@ -32,7 +32,7 @@ export function useSaveSetting() {
 
 // deno-lint-ignore no-explicit-any
 export function useStatus() {
-  return useQuery({ queryKey: ["status"], queryFn: () => api("status"), staleTime: 30_000 });
+  return useQuery({ queryKey: ["status"], queryFn: () => api("status"), staleTime: 30_000, refetchInterval: 60_000 });
 }
 
 export function useCounts() {

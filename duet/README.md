@@ -83,7 +83,7 @@ Duet shows you the drafts; you answer in plain words: *"send 1, 2 and 4. For 3 s
 of 20 pieces."* Duet then sends exactly that through the app. Each draft also sits in the app's Inbox, so
 you can approve and send from your phone there instead.
 
-Want to send everything yourself? **Settings → Claude Duet → "Only I send, in this app"**. Duet still reads,
+Want to send everything yourself? **Settings → Claude Duet → "Only I send"**. Duet still reads,
 sorts and drafts, but the connector refuses every send, and you tap **Approve & send** in the Inbox.
 
 ## What Duet can and can't do through the connector
@@ -98,6 +98,32 @@ sorts and drafts, but the connector refuses every send, and you tap **Approve & 
 | Draft campaigns; pause sending when something looks wrong | Add leads to a running campaign (unless you allow it in Settings) |
 
 Every Duet action is logged in the app's events, and the connector allows 60 calls a minute.
+
+## If Duet stops: the backup
+
+Duet runs on your Claude plan. When the plan's usage limit is reached, the Claude app is closed or Duet is
+disconnected, Duet stops calling the app. The Command Center notices and covers for it:
+
+1. **Duet** handles replies while it's working.
+2. **Backup AI**: if Duet has been quiet for 2 hours *and* a store's reply has waited an hour without a
+   draft, the app's own AI sorts the replies and drafts answers. It uses an Anthropic API key, billed per
+   use by Anthropic and separate from your Claude plan, so it still works when the plan's limit is reached.
+   You get a notification, and its drafts wait in the Inbox for your **Approve & send**. It never sends
+   anything by itself.
+3. **You**: if no API key is saved or its credits run out, replies wait for you. Clear ones are still sorted
+   (by keywords), and **quick replies** in the Inbox fill in a ready answer in one tap.
+
+As soon as Duet uses the connector again, it takes back over and you get a notification. Drafts the backup
+wrote stay in the Inbox, and Duet sees them too. The app's **Home** tab always shows who is handling replies.
+Change the timings, or pick a fixed mode (Auto, Duet only, Backup AI, Only me), in **Settings → Backup
+when Duet stops**.
+
+The backup covers replies only. Store research and the Instagram DM queue wait for Duet (or for you: the
+Queues tab works by hand). Scheduled emails and the app's 9 pm summary keep running, because the app does
+those itself.
+
+To set it up: in the Claude Console (console.anthropic.com) add prepaid credits under Billing, set a
+monthly spend limit, create an API key, and paste it in **Settings → Backup when Duet stops**.
 
 ## Checking it works
 

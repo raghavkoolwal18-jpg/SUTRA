@@ -322,6 +322,81 @@ check("x-api-key header also works", restRs.status === 200, restRs.status);
 await restRs.body?.cancel();
 const events = await sb.from("events").select("type, actor").eq("actor", "agent").eq("type", "agent_call");
 check("every agent call is logged", (events.data ?? []).length >= 20, (events.data ?? []).length);
+
+// ---------------------------------------------------------------------------
+section("Backup when Duet stops");
+const op0 = await app("status");
+check("Duet is the active operator while it works", op0.body?.operator?.active === "duet", op0.body?.operator);
+const aiBefore = await sb.from("drafts").select("id", { count: "exact", head: true }).eq("created_by", "ai");
+check("no backup drafts while Duet is active", (aiBefore.count ?? 0) === 0, aiBefore.count);
+// Duet has been quiet for 3 hours and two replies have waited 2 hours.
+const threeH = new Date(Date.now() - 3 * 3600_000).toISOString();
+const twoH = new Date(Date.now() - 2 * 3600_000).toISOString();
+await sb.from("events").update({ created_at: threeH }).eq("type", "agent_call");
+await sb.from("threads").update({ last_inbound_at: twoH }).eq("needs_action", true);
+const w1 = await app("operator_check");
+check("Duet quiet + replies waiting → failover; no API key → replies wait for the owner", w1.status === 200 && w1.body.failover === true && w1.body.active === "manual", w1.body);
+check("without AI, replies are sorted by keywords", (w1.body.work?.keyword_sorted ?? 0) >= 2, w1.body.work);
+const waSorted = await sb.from("messages").select("classification").eq("external_id", "wamid.TEST1").single();
+check("'please share the catalogue' → interested", waSorted.data?.classification === "interested", waSorted.data);
+const sw1 = await sb.from("events").select("payload").eq("type", "operator_switched").order("created_at", { ascending: false }).limit(1);
+check("the switch is logged", sw1.data?.[0]?.payload?.to === "manual", sw1.data);
+const told = await sb.from("events").select("payload").eq("type", "notification").order("created_at", { ascending: false }).limit(5);
+check("the owner is told Duet is offline", (told.data ?? []).some((e: any) => e.payload?.type === "operator"), told.data);
+
+await app("set_secret", { name: "anthropic_api_key", value: "mock-ok" });
+const w2 = await app("operator_check");
+check("with an API key the backup AI takes over", w2.body.active === "backup", w2.body);
+check("the backup drafts the waiting replies", (w2.body.work?.drafted ?? 0) >= 2, w2.body.work);
+const aiWaiting = await sb.from("drafts").select("id, thread_id").eq("created_by", "ai").eq("status", "waiting");
+check("backup drafts wait for the owner's OK", (aiWaiting.data ?? []).length >= 2, aiWaiting.data);
+const w3 = await app("operator_check");
+check("each reply is drafted once", (w3.body.work?.drafted ?? 0) === 0, w3.body.work);
+
+// Credits run out while the backup is in charge.
+await app("set_secret", { name: "anthropic_api_key", value: "mock-no-credit" });
+const waBody2 = JSON.stringify({ object: "whatsapp_business_account", entry: [{ changes: [{ field: "messages", value: {
+  messaging_product: "whatsapp", metadata: { phone_number_id: "1" },
+  contacts: [{ wa_id: waLead.data!.phone_e164!.slice(1), profile: { name: "Store" } }],
+  messages: [{ from: waLead.data!.phone_e164!.slice(1), id: "wamid.TEST2", timestamp: String(Math.floor(Date.now() / 1000)), type: "text", text: { body: "What is your MOQ for rings" } }],
+} }] }] });
+const wsig2 = [...new Uint8Array(await crypto.subtle.sign("HMAC", wkey, enc.encode(waBody2)))].map((b) => b.toString(16).padStart(2, "0")).join("");
+const wa2 = await fetch(`${FN}/whatsapp-webhook`, { method: "POST", headers: { "X-Hub-Signature-256": `sha256=${wsig2}`, "Content-Type": "application/json" }, body: waBody2 });
+await wa2.body?.cancel();
+const st3 = await app("status");
+check("out of credits → the backup stops and replies wait for the owner", st3.body?.operator?.active === "manual" && /credits/i.test(st3.body?.operator?.backup_error ?? ""), st3.body?.operator);
+const moq = await sb.from("messages").select("classification, thread_id").eq("external_id", "wamid.TEST2").single();
+check("that reply is still sorted (keywords)", moq.data?.classification === "question", moq.data);
+const genNoCredit = await app("generate_draft", { thread_id: moq.data!.thread_id });
+check("the AI draft button explains the credit problem", genNoCredit.status === 402 && /credits/i.test(JSON.stringify(genNoCredit.body)), genNoCredit);
+const errEvents = await sb.from("events").select("id").eq("type", "backup_ai_error");
+check("the credit problem alerts the owner once", (errEvents.data ?? []).length === 1, errEvents.data);
+
+// Duet comes back.
+const back = await tool("get_summary");
+check("Duet uses the connector again → it takes back over", !back.isError && back.data.operator?.active === "duet", back.data?.operator ?? back.text);
+const sw2 = await sb.from("events").select("payload").eq("type", "operator_switched").order("created_at", { ascending: false }).limit(1);
+check("the switch back is logged", sw2.data?.[0]?.payload?.to === "duet", sw2.data);
+await app("set_secret", { name: "anthropic_api_key", value: "mock-ok" });
+const aiMid = await sb.from("drafts").select("id", { count: "exact", head: true }).eq("created_by", "ai");
+const igBody2 = JSON.stringify({ object: "instagram", entry: [{ id: "17841400000000000", time: Date.now(), messaging: [{
+  sender: { id: "IGSID-123" }, recipient: { id: "17841400000000000" }, timestamp: Date.now(), message: { mid: "ig-mid-2", text: "Please send the price list" },
+}] }] });
+const isig2 = [...new Uint8Array(await crypto.subtle.sign("HMAC", ikey, enc.encode(igBody2)))].map((b) => b.toString(16).padStart(2, "0")).join("");
+const ig2 = await fetch(`${FN}/instagram-webhook`, { method: "POST", headers: { "X-Hub-Signature-256": `sha256=${isig2}`, "Content-Type": "application/json" }, body: igBody2 });
+await ig2.body?.cancel();
+const aiAfter = await sb.from("drafts").select("id", { count: "exact", head: true }).eq("created_by", "ai");
+const ig2Msg = await sb.from("messages").select("classification").eq("external_id", "ig-mid-2").single();
+check("while Duet is active the backup stays out (no draft, no sorting)", aiAfter.count === aiMid.count && ig2Msg.data?.classification === null, { before: aiMid.count, after: aiAfter.count, msg: ig2Msg.data });
+
+// "Duet only" never fails over.
+await sb.from("settings").upsert({ key: "operator", value: { mode: "duet", offline_after_minutes: 120, reply_wait_minutes: 60 } });
+await sb.from("events").update({ created_at: threeH }).eq("type", "agent_call");
+await sb.from("threads").update({ last_inbound_at: twoH }).eq("needs_action", true);
+const w4 = await app("operator_check");
+check("'Duet only' mode never hands over", w4.body.active === "duet" && w4.body.failover === false, w4.body);
+await sb.from("settings").upsert({ key: "operator", value: { mode: "auto", offline_after_minutes: 120, reply_wait_minutes: 60 } });
+
 const revoke = await app("revoke_agent_key");
 const afterRevoke = await mcp("tools/list");
 check("revoking the key cuts Duet off immediately", revoke.status === 200 && afterRevoke.status === 401, afterRevoke);

@@ -109,3 +109,26 @@ export function addDays(isoDate: string, days: number): string {
   d.setUTCDate(d.getUTCDate() + days);
   return d.toISOString().slice(0, 10);
 }
+
+/** First name for a greeting, as the campaign merge does it; null when unknown. */
+export function firstNameOf(contact: string | null | undefined): string | null {
+  if (!contact) return null;
+  const first = contact.replace(/^(mr|mrs|ms|miss|dr|shri|smt)\.?\s+/i, "").trim().split(/[\s,]+/)[0] ?? "";
+  if (!first || first.includes("@") || first.length < 2 || /\d/.test(first)) return null;
+  return first.charAt(0).toUpperCase() + first.slice(1);
+}
+
+/** Fills a quick reply's merge fields. Without a known first name, "Thank you, {first_name}!" becomes "Thank you!". */
+export function fillTemplate(
+  body: string,
+  lead: { contact_name?: string | null; store_name?: string | null; city?: string | null; country?: string | null },
+  s: { wholesale_link?: string | null },
+): string {
+  const first = firstNameOf(lead.contact_name);
+  const out = first ? body.replace(/\{first_name\}/gi, first) : body.replace(/,?[ \t]*\{first_name\}/gi, "");
+  return out
+    .replace(/\{store\}/gi, lead.store_name || "your store")
+    .replace(/\{city\}/gi, lead.city || "")
+    .replace(/\{country\}/gi, lead.country || "")
+    .replace(/\{wholesale_link\}/gi, s.wholesale_link || "");
+}

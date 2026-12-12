@@ -189,11 +189,11 @@ export function CampaignEditor() {
               <Select disabled={!editable} value={String(filter.min_fit ?? "")} onChange={(e) => setF({ min_fit: e.target.value === "" ? undefined : Number(e.target.value) })}
                 options={[{ value: "", label: "Any" }, ...[1, 2, 3, 4, 5].map((n) => ({ value: String(n), label: `${n}+` }))]} />
             </Field>
-            <Field label="Stages (empty = any)" className="sm:col-span-2">
+            <Field label="Stages (empty = any)" className="sm:col-span-2" group>
               <div className="flex flex-wrap gap-1.5">
                 {Object.entries(STAGE_LABEL).map(([v, l]) => {
                   const on = (filter.stages ?? []).includes(v);
-                  return <button key={v} type="button" disabled={!editable} onClick={() => setF({ stages: on ? (filter.stages ?? []).filter((x) => x !== v) : [...(filter.stages ?? []), v] })}
+                  return <button key={v} type="button" disabled={!editable} aria-pressed={on} onClick={() => setF({ stages: on ? (filter.stages ?? []).filter((x) => x !== v) : [...(filter.stages ?? []), v] })}
                     className={cx("rounded-full border px-2.5 py-1 text-xs", on ? "border-maroon bg-maroon-soft text-maroon" : "border-line")}>{l}</button>;
                 })}
               </div>

@@ -67,6 +67,15 @@ vs target, replies and interested stores (by name), drafts still waiting, orders
 completed vs target (India/international), suspicious stores waiting for him, anything paused and why,
 and one suggestion for tomorrow.
 
+## When you've been away
+
+If your usage limit was reached or the app was closed, the Command Center's own backup AI may have covered
+for you. `get_summary` shows `operator`: who is handling replies now and why. Drafts with `created_by: "ai"`
+came from that backup and are waiting for Raghav. Review them first: keep a good one, replace a weak one
+with `create_reply_draft` (a new draft replaces the waiting one), or `skip_draft`. Never leave two drafts
+for one conversation, and never treat a backup draft as approved: Raghav's OK on the exact text is still
+needed.
+
 ## Reply playbook
 
 Read the whole conversation first (`get_conversation`). Match their language and tone. Keep it short:

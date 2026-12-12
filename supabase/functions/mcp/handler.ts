@@ -4,6 +4,7 @@
 import { requireAgent } from "../_shared/auth.ts";
 import { logEvent } from "../_shared/events.ts";
 import { HttpError } from "../_shared/http.ts";
+import { noteDuetActive } from "../_shared/operator.ts";
 import { INSTRUCTIONS, TOOLS } from "./tools.ts";
 
 const VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
@@ -27,6 +28,7 @@ async function callTool(name: string, args: Record<string, unknown>) {
   const tool = TOOLS.find((t) => t.name === name);
   if (!tool) return { content: [{ type: "text", text: `Unknown tool: ${name}` }], isError: true };
   await logEvent("agent_call", "agent", { method: "MCP", path: `mcp:${name}` });
+  await noteDuetActive(); // if the backup had taken over, Duet takes back over now
   try {
     const result = await tool.run(args ?? {});
     let text = JSON.stringify(result ?? { ok: true });

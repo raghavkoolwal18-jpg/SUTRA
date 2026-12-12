@@ -1,6 +1,7 @@
 // Reply classification and reply drafts with Claude (Anthropic SDK).
 // Every draft still needs the owner's approval before it is sent.
 import { Anthropic } from "./deps.ts";
+import { MOCK_PROVIDERS } from "./env.ts";
 import { getSecret } from "./secrets.ts";
 import { getSettings } from "./settings.ts";
 
@@ -14,11 +15,22 @@ Next steps we offer: send the line sheet / catalogue, a short WhatsApp video cal
 
 let cached: { key: string; client: Anthropic } | null = null;
 
-async function client(): Promise<Anthropic | null> {
-  const key = await getSecret("anthropic_api_key");
-  if (!key) return null;
+function client(key: string): Anthropic {
   if (!cached || cached.key !== key) cached = { key, client: new Anthropic({ apiKey: key }) };
   return cached.client;
+}
+
+/** Local tests only (test mode with a key starting "mock-"): canned answers, or the API's out-of-credit error. */
+function mockStructured<T>(key: string, schema: Record<string, unknown>): T {
+  if (key === "mock-no-credit") {
+    throw Object.assign(
+      new Error('400 {"type":"error","error":{"type":"invalid_request_error","message":"Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits."}}'),
+      { status: 400 },
+    );
+  }
+  const props = (schema.properties ?? {}) as Record<string, unknown>;
+  if ("classification" in props) return { classification: "question", summary: "Asks about wholesale terms." } as T;
+  return { subject: "Re: your message", body: "Thank you for writing to SUTRA! I'll share our wholesale catalogue and price list with you today." } as T;
 }
 
 export interface ThreadLine {
@@ -47,12 +59,16 @@ function leadBlock(lead: LeadInfo): string {
   return `<lead store="${lead.store_name}" contact="${lead.contact_name ?? ""}" city="${lead.city ?? ""}" country="${lead.country ?? ""}" segment="${lead.segment ?? ""}" stage="${lead.stage}" />`;
 }
 
-/** Calls Claude with a JSON-schema output; returns null when no key is set or the model declines. */
+/**
+ * Calls Claude with a JSON-schema output. Returns null when no key is set or the model declines;
+ * throws the API's error (with its HTTP status) when the call fails, e.g. when credits run out.
+ */
 async function structured<T>(opts: { system: string; user: string; schema: Record<string, unknown>; effort: "low" | "medium" | "high"; maxTokens: number }): Promise<T | null> {
-  const c = await client();
-  if (!c) return null;
+  const key = await getSecret("anthropic_api_key");
+  if (!key) return null;
+  if (MOCK_PROVIDERS && key.startsWith("mock-")) return mockStructured<T>(key, opts.schema);
   const settings = await getSettings();
-  const response = await c.beta.messages.create({
+  const response = await client(key).beta.messages.create({
     model: settings.ai.model || "claude-sonnet-5-5",
     max_tokens: opts.maxTokens,
     betas: ["server-side-fallback-2026-07-01"],

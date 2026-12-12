@@ -1,5 +1,6 @@
 // Called by pg_cron (pg_net) with the shared x-cron-secret header.
 import { requireCron } from "../_shared/auth.ts";
+import { operatorWatch } from "../_shared/backup.ts";
 import { dispatchEmail, dispatchWhatsApp } from "../_shared/dispatch.ts";
 import { runDnsChecks } from "../_shared/dns.ts";
 import { HttpError, json } from "../_shared/http.ts";
@@ -20,7 +21,17 @@ export async function runJob(job: string): Promise<unknown> {
       return { email, whatsapp };
     }
     case "poll-inbox": return await pollInboxes();
-    case "schedule": return await scheduleDueSteps();
+    case "schedule": {
+      const steps = await scheduleDueSteps();
+      // Who handles replies (Duet, backup AI or the owner), and the backup's catch-up work.
+      let operator: unknown;
+      try {
+        operator = await operatorWatch();
+      } catch (e) {
+        operator = { error: e instanceof Error ? e.message : String(e) };
+      }
+      return { ...steps, operator };
+    }
     case "verify-emails": return await verifyPending();
     case "maintenance": return await maintenance();
     case "dns-check": return await runDnsChecks();

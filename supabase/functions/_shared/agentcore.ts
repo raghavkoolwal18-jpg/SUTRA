@@ -8,6 +8,7 @@ import { HttpError } from "./http.ts";
 import { importLeads, importStores, normalizeStore } from "./importer.ts";
 import { lintStep } from "./merge.ts";
 import { notify } from "./notify.ts";
+import { operatorView } from "./operator.ts";
 import { sendDraft } from "./send.ts";
 import { getSettings, setSetting } from "./settings.ts";
 import { tierLimit, windowOpenUntil } from "./whatsapp.ts";
@@ -55,6 +56,8 @@ export async function summary(): Promise<Row> {
     unread_threads: unread ?? 0,
     queues: { instagram_due: dm.items.length, whatsapp_due: wa.items.length, dm_paused_until: dm.paused_until },
     research: stats.research,
+    // Who handles replies: "duet", "backup" (the app's own AI drafted while Duet was away) or "manual".
+    operator: await operatorView(settings),
   };
 }
 

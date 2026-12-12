@@ -41,6 +41,18 @@ export interface Settings {
   agent_can_enroll_running: boolean;
   dm_paused_until: string | null;
   warmup_filter: string[];
+  /** Who handles replies: Claude Duet, the backup AI (Anthropic API key) or the owner alone. */
+  operator: { mode: "auto" | "duet" | "backup" | "manual"; offline_after_minutes: number; reply_wait_minutes: number };
+  /** Written by the server only. */
+  operator_state: {
+    failover: boolean;
+    since: string | null;
+    reason: string;
+    backup_error: string | null;
+    backup_error_at: string | null;
+    last_active: "duet" | "backup" | "manual" | null;
+  };
+  reply_templates: { id: string; label: string; body: string }[];
   channel_paused_by?: Record<string, string>;
   google_sheet_id?: string;
   last_suspicious_alert?: string;
@@ -75,6 +87,7 @@ export const DEFAULT_SETTINGS: Settings = {
     daily_summary: true,
     draft_ready: true,
     suspicious_stores: true,
+    operator: true,
   },
   telegram_chat_id: "",
   whatsapp: {
@@ -98,6 +111,9 @@ export const DEFAULT_SETTINGS: Settings = {
   agent_can_enroll_running: false,
   dm_paused_until: null,
   warmup_filter: [],
+  operator: { mode: "auto", offline_after_minutes: 120, reply_wait_minutes: 60 },
+  operator_state: { failover: false, since: null, reason: "", backup_error: null, backup_error_at: null, last_active: null },
+  reply_templates: [],
 };
 
 function isObject(v: unknown): v is Record<string, unknown> {

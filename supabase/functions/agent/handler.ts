@@ -3,6 +3,7 @@ import * as core from "../_shared/agentcore.ts";
 import { requireAgent } from "../_shared/auth.ts";
 import { logEvent } from "../_shared/events.ts";
 import { HttpError, int, json, readJson } from "../_shared/http.ts";
+import { noteDuetActive } from "../_shared/operator.ts";
 import { wrap } from "../_shared/serve.ts";
 
 type Row = Record<string, unknown>;
@@ -91,6 +92,7 @@ export const handler = wrap(async (req) => {
   const url = new URL(req.url);
   const path = url.pathname.replace(/^.*?\/agent(?=\/|$)/, "");
   await logEvent("agent_call", "agent", { method: req.method, path });
+  await noteDuetActive();
   const result = await route(req.method, path, url.searchParams, () => readJson<Row>(req));
   return json(result);
 }, { cors: true });

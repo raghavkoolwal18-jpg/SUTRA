@@ -1,4 +1,4 @@
-import { createContext, type ReactNode, useCallback, useContext, useEffect, useState } from "react";
+import { createContext, type ReactNode, useCallback, useContext, useEffect, useId, useState } from "react";
 import { Check, Copy, Loader2, Mail, MessageCircle, X, type LucideProps } from "lucide-react";
 import type { Channel } from "../lib/types";
 
@@ -71,14 +71,16 @@ export function Select({ options, ...props }: React.SelectHTMLAttributes<HTMLSel
   );
 }
 
-export function Field({ label, hint, children, className }: { label: ReactNode; hint?: ReactNode; children: ReactNode; className?: string }) {
-  return (
-    <label className={cx("block", className)}>
-      <span className="block text-xs font-medium text-muted mb-1">{label}</span>
-      {children}
-      {hint && <span className="block text-[11px] text-muted mt-1 leading-snug">{hint}</span>}
-    </label>
-  );
+/**
+ * A caption above one input. Use `group` when the content is a set of buttons: a <label>
+ * would pass a tap on its caption to the first button inside it.
+ */
+export function Field({ label, hint, children, className, group }: { label: ReactNode; hint?: ReactNode; children: ReactNode; className?: string; group?: boolean }) {
+  const id = useId();
+  const caption = <span id={id} className="block text-xs font-medium text-muted mb-1">{label}</span>;
+  const note = hint && <span className="block text-[11px] text-muted mt-1 leading-snug">{hint}</span>;
+  if (group) return <div role="group" aria-labelledby={id} className={cx("block", className)}>{caption}{children}{note}</div>;
+  return <label className={cx("block", className)}>{caption}{children}{note}</label>;
 }
 
 export function Toggle({ checked, onChange, label, sub, disabled }: { checked: boolean; onChange: (v: boolean) => void; label?: ReactNode; sub?: ReactNode; disabled?: boolean }) {
@@ -102,7 +104,7 @@ export function Segmented<T extends string>({ value, onChange, options, classNam
   return (
     <div className={cx("flex gap-1 overflow-x-auto scroll-thin rounded-xl bg-sand/70 p-1", className)}>
       {options.map((o) => (
-        <button key={o.value} type="button" onClick={() => onChange(o.value)}
+        <button key={o.value} type="button" onClick={() => onChange(o.value)} aria-pressed={value === o.value}
           className={cx("flex-1 min-w-fit rounded-lg px-2.5 py-1.5 text-sm font-medium transition whitespace-nowrap sm:px-3", value === o.value ? "bg-paper shadow-sm text-maroon" : "text-ink/70 hover:text-ink")}>
           {o.label}
           {o.count !== undefined && o.count > 0 && <span className="ml-1.5 rounded-full bg-maroon px-1.5 text-[10px] text-white">{o.count}</span>}

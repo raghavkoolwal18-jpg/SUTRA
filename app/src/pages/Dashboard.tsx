@@ -7,6 +7,7 @@ import { useStatus } from "../lib/hooks";
 import { CHANNEL_LABEL, num, pct } from "../lib/format";
 import { currentSubscription, pushSupported } from "../lib/push";
 import { Page, PageHeader } from "../components/Layout";
+import { OperatorStatus, type OperatorInfo } from "../components/operator";
 import { Badge, Card, CardHeader, ChannelIcon, Loading, Progress, Segmented, Stat, cx } from "../components/ui";
 
 // deno-lint-ignore no-explicit-any
@@ -52,6 +53,12 @@ export default function Dashboard() {
             <div className="flex-1 text-sm">Turn on notifications on this phone so replies reach you instantly.</div>
             <ChevronRight className="size-4 text-muted" />
           </Card>
+        )}
+
+        {status.data?.operator && (
+          <button type="button" className="block w-full text-left" onClick={() => nav("/settings#backup")} aria-label="Who handles replies: open the backup settings">
+            <OperatorStatus op={status.data.operator as OperatorInfo} className="bg-paper" right={<ChevronRight className="mt-0.5 size-4 shrink-0 text-muted" />} />
+          </button>
         )}
 
         {!s ? <Loading /> : (

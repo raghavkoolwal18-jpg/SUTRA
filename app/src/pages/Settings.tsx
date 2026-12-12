@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { useLocation } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, Bell, Bot, Check, Circle, Clock, Globe, KeyRound, LogOut, Mail, MessageCircle, Pause, Play, Plus, RefreshCw, Send, ShieldAlert, SlidersHorizontal, Sparkles, Trash2, Type, UserX } from "lucide-react";
+import { AlertTriangle, Bell, Bot, Check, Circle, Clock, Globe, KeyRound, LifeBuoy, LogOut, Mail, MessageCircle, MessageSquareText, Pause, Play, Plus, RefreshCw, Send, ShieldAlert, SlidersHorizontal, Sparkles, Trash2, Type, UserX } from "lucide-react";
 import { api } from "../lib/api";
 import { q, supabase } from "../lib/supabase";
 import { useSaveSetting, useStatus } from "../lib/hooks";
@@ -9,6 +9,7 @@ import type { Domain, Sender } from "../lib/types";
 import { dateTime, errorText, num } from "../lib/format";
 import { currentSubscription, disablePush, enablePush, isIos, isStandalone, pushSupported } from "../lib/push";
 import { Page, PageHeader } from "../components/Layout";
+import { OperatorStatus, type OperatorInfo } from "../components/operator";
 import { Badge, Button, Card, Confirm, CopyButton, Field, Input, Loading, Modal, Segmented, Select, Textarea, Toggle, cx, useToast, Instagram } from "../components/ui";
 
 // deno-lint-ignore no-explicit-any
@@ -21,7 +22,8 @@ const CHECK_ANCHOR: Record<string, string> = {
 const NOTIFY_LABEL: Record<string, string> = {
   new_reply: "Every new reply", interested: "A store sounds interested", draft_ready: "A reply draft is waiting for you",
   auto_pause: "Sending was paused (bounces, limits, Duet)", wa_quality: "WhatsApp quality or limit changed",
-  suspicious_stores: "Suspicious stores to review", daily_summary: "Daily summary (9 pm)",
+  suspicious_stores: "Suspicious stores to review", operator: "Duet stopped or came back (backup took over)",
+  daily_summary: "Daily summary (9 pm)",
 };
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
@@ -58,6 +60,8 @@ export default function Settings() {
         <Checklist st={st} />
         <Sending st={st} />
         <Duet st={st} />
+        <Backup st={st} />
+        <QuickReplies st={st} />
         <Limits st={st} />
         <Domains />
         <Mailboxes st={st} />
@@ -65,7 +69,6 @@ export default function Settings() {
         <InstagramSection st={st} />
         <Notifications st={st} />
         <Verifier st={st} />
-        <Ai st={st} />
         <Content st={st} />
         <Dnc />
         <Scheduler st={st} />
@@ -220,8 +223,8 @@ function Duet({ st }: { st: Any }) {
         <div className="py-2">
           <div className="mb-1.5 text-sm">How replies get sent</div>
           <Segmented value={s.agent_send_mode} onChange={(v) => put("agent_send_mode", v)} options={[
-            { value: "chat", label: "Duet sends after my OK in chat" },
-            { value: "app_only", label: "Only I send, in this app" },
+            { value: "chat", label: "After my OK in chat" },
+            { value: "app_only", label: "Only I send" },
           ]} />
           <p className="mt-1.5 text-xs text-muted">{s.agent_send_mode === "chat"
             ? "Duet may send a draft only after you approve that exact draft in your chat with it. Everything still goes through the app's limits and do-not-contact checks."
@@ -280,10 +283,10 @@ function Limits({ st }: { st: Any }) {
         <TextSetting label="WhatsApp until" type="time" value={s.wa_hours.end} onSave={(v) => put("wa_hours", { ...s.wa_hours, end: v })} />
       </div>
       {(["india_days", "intl_days"] as const).map((key) => (
-        <Field key={key} label={key === "india_days" ? "Sending days for India" : "Sending days for international stores"}>
+        <Field key={key} group label={key === "india_days" ? "Sending days for India" : "Sending days for international stores"}>
           <div className="flex flex-wrap gap-1.5">
             {DAYS.map((d, i) => (
-              <button key={d} type="button" onClick={() => toggleDay(key, i)}
+              <button key={d} type="button" onClick={() => toggleDay(key, i)} aria-pressed={(bh[key] ?? []).includes(i)}
                 className={cx("rounded-full border px-3 py-1 text-xs", (bh[key] ?? []).includes(i) ? "border-maroon bg-maroon-soft text-maroon" : "border-line text-muted")}>{d}</button>
             ))}
           </div>
@@ -567,20 +570,107 @@ function Verifier({ st }: { st: Any }) {
   );
 }
 
-function Ai({ st }: { st: Any }) {
-  const { put } = useSettingsActions();
+const MODE_HINT: Record<string, string> = {
+  auto: "Duet handles replies. If it goes quiet while replies wait, the backup AI takes over; when Duet uses the connector again, it takes back over. You get a notification each time.",
+  duet: "Only Duet. If Duet stops, replies wait until it's back or you answer them.",
+  backup: "Only the backup AI sorts and drafts replies, even while Duet runs. Duet can still research stores and work the DM queue.",
+  manual: "No AI sorts or drafts replies. Clear replies are sorted by keywords, and quick replies help you answer fast.",
+};
+
+function Backup({ st }: { st: Any }) {
+  const { put, call } = useSettingsActions();
+  const cfg = st.settings.operator;
   const ai = st.settings.ai;
+  const op = st.operator as OperatorInfo;
+  const n = (v: string, min: number, max: number) => Math.max(min, Math.min(max, Math.round(Number(v) || 0)));
   return (
-    <Section id="ai" icon={<Sparkles className="size-5" />} title="Built-in AI (optional)"
-      sub="Duet writes the replies. With an Anthropic API key, the app can also sort replies and draft answers by itself when Duet isn't running.">
-      <SecretField st={st} name="anthropic_api_key" label="Anthropic API key" />
-      <div className="divide-y divide-line">
-        <Toggle checked={ai.auto_classify} onChange={(v) => put("ai", { ...ai, auto_classify: v })} label="Sort new replies automatically" sub="Interested, question, not now, unsubscribe…" />
-        <Toggle checked={ai.auto_draft} onChange={(v) => put("ai", { ...ai, auto_draft: v })} label="Draft an answer for every new reply" sub="Drafts wait for your OK. Nothing is sent by itself." />
+    <Section id="backup" icon={<LifeBuoy className="size-5" />} title="Backup when Duet stops"
+      sub="Duet uses your Claude plan. When the plan's usage limit is reached, the Claude app is closed or Duet is disconnected, the app's own backup AI drafts replies instead. Nothing is ever sent without your tap.">
+      <OperatorStatus op={op} />
+      <Field label="Who handles replies" group>
+        <Segmented value={cfg.mode} onChange={(v) => put("operator", { ...cfg, mode: v })} options={[
+          { value: "auto", label: "Auto" },
+          { value: "duet", label: "Duet only" },
+          { value: "backup", label: "Backup AI" },
+          { value: "manual", label: "Only me" },
+        ]} />
+      </Field>
+      <p className="-mt-1 text-xs leading-relaxed text-muted">{MODE_HINT[cfg.mode] ?? ""}</p>
+      {cfg.mode === "auto" && (
+        <div className="grid gap-3 sm:grid-cols-2">
+          <TextSetting type="number" label="Duet counts as stopped after (minutes quiet)" value={cfg.offline_after_minutes}
+            hint="Duet's routine calls the app many times a day; a long silence means it stopped."
+            onSave={(v) => put("operator", { ...cfg, offline_after_minutes: n(v, 30, 1440) })} />
+          <TextSetting type="number" label="…and a reply has waited (minutes)" value={cfg.reply_wait_minutes}
+            hint="The backup only steps in when a store is actually waiting."
+            onSave={(v) => put("operator", { ...cfg, reply_wait_minutes: n(v, 10, 1440) })} />
+        </div>
+      )}
+      <div className="space-y-3 rounded-xl border border-line p-3">
+        <div>
+          <div className="text-sm font-medium">Backup AI</div>
+          <p className="mt-0.5 text-xs leading-relaxed text-muted">
+            Uses an Anthropic API key, billed per use by Anthropic and separate from your Claude plan, so it still works when the plan's limit is reached.
+            Create the key in the Claude Console (console.anthropic.com → API keys), add prepaid credits under Billing and set a monthly spend limit there.
+            Each reply it handles costs a few rupees.
+          </p>
+        </div>
+        <SecretField st={st} name="anthropic_api_key" label="Anthropic API key" />
+        <div className="divide-y divide-line">
+          <Toggle checked={ai.auto_classify} onChange={(v) => put("ai", { ...ai, auto_classify: v })} label="Sort replies" sub="Interested, question, not now, unsubscribe…" />
+          <Toggle checked={ai.auto_draft} onChange={(v) => put("ai", { ...ai, auto_draft: v })} label="Draft an answer for each reply" sub="Drafts wait for your OK in the Inbox." />
+        </div>
+        <TextSetting label="Model" value={ai.model} onSave={(v) => v.trim() && put("ai", { ...ai, model: v.trim() })} hint="The Claude model the backup uses. Leave it as it is unless you have a reason to change it." />
+        <TextSetting label="Brand brief (what the backup knows about SUTRA)" area rows={6} value={ai.brand_brief} onSave={(v) => put("ai", { ...ai, brand_brief: v })} />
       </div>
-      <TextSetting label="Model" value={ai.model} onSave={(v) => v.trim() && put("ai", { ...ai, model: v.trim() })} hint="The Claude model the built-in AI uses. Leave it as it is unless you have a reason to change it." />
-      <TextSetting label="Brand brief (what the AI knows about SUTRA)" area rows={6} value={ai.brand_brief} onSave={(v) => put("ai", { ...ai, brand_brief: v })} />
+      <Button size="sm" loading={call.isPending && call.variables?.action === "operator_check"} onClick={() => call.mutate({ action: "operator_check", ok: "Checked" })}>
+        <RefreshCw className="size-4" />Check now
+      </Button>
     </Section>
+  );
+}
+
+type Template = { id: string; label: string; body: string };
+
+function QuickReplies({ st }: { st: Any }) {
+  const { put } = useSettingsActions();
+  const list = (st.settings.reply_templates ?? []) as Template[];
+  const save = (next: Template[], msg = "Saved") => put("reply_templates", next, msg);
+  return (
+    <Section id="quick-replies" icon={<MessageSquareText className="size-5" />} title="Quick replies"
+      sub={<>One tap fills the reply box in the Inbox, for when Duet and the backup are both off. <code className="rounded bg-sand px-1">{"{first_name}"}</code>, <code className="rounded bg-sand px-1">{"{store}"}</code>, <code className="rounded bg-sand px-1">{"{city}"}</code> and <code className="rounded bg-sand px-1">{"{wholesale_link}"}</code> are filled in for you.</>}>
+      {list.length === 0 && <p className="text-sm text-muted">No quick replies yet.</p>}
+      {list.map((t, i) => (
+        <TemplateRow key={t.id} t={t}
+          onSave={(nt) => save(list.map((x, j) => (j === i ? nt : x)))}
+          onDelete={() => save(list.filter((_, j) => j !== i), "Removed")} />
+      ))}
+      <Button size="sm" onClick={() => save([...list, { id: crypto.randomUUID().slice(0, 8), label: "New reply", body: "Hi {first_name}, " }], "Added")}>
+        <Plus className="size-4" />Add a quick reply
+      </Button>
+    </Section>
+  );
+}
+
+function TemplateRow({ t, onSave, onDelete }: { t: Template; onSave: (t: Template) => void; onDelete: () => void }) {
+  const [label, setLabel] = useState(t.label);
+  const [body, setBody] = useState(t.body);
+  useEffect(() => { setLabel(t.label); setBody(t.body); }, [t.label, t.body]);
+  const changed = label !== t.label || body !== t.body;
+  return (
+    <div className="space-y-2 rounded-xl border border-line p-3">
+      <div className="flex gap-2">
+        <Input value={label} onChange={(e) => setLabel(e.target.value)} aria-label="Quick reply name" />
+        <Button variant="ghost" onClick={onDelete} aria-label={`Remove ${t.label}`}><Trash2 className="size-4" /></Button>
+      </div>
+      <Textarea rows={3} value={body} onChange={(e) => setBody(e.target.value)} aria-label={`${t.label} text`} />
+      {changed && (
+        <div className="flex gap-2">
+          <Button size="sm" variant="primary" disabled={!label.trim() || !body.trim()} onClick={() => onSave({ ...t, label: label.trim(), body: body.trim() })}>Save</Button>
+          <Button size="sm" variant="ghost" onClick={() => { setLabel(t.label); setBody(t.body); }}>Undo</Button>
+        </div>
+      )}
+    </div>
   );
 }
 

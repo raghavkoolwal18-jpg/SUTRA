@@ -2,8 +2,8 @@
 // Plain reads and simple edits go straight to the database (row-level security: owner only);
 // everything that sends, launches, touches secrets or calls a provider comes through here.
 import * as core from "../_shared/agentcore.ts";
-import { draftReply } from "../_shared/ai.ts";
 import { requireOwner } from "../_shared/auth.ts";
+import { operatorWatch } from "../_shared/backup.ts";
 import { randomToken, sha256Hex } from "../_shared/crypto.ts";
 import { db, maybe, must } from "../_shared/db.ts";
 import { DEFAULT_STEPS } from "../_shared/defaults.ts";
@@ -11,11 +11,12 @@ import { FUNCTIONS_BASE, MOCK_PROVIDERS } from "../_shared/env.ts";
 import { logEvent } from "../_shared/events.ts";
 import { HttpError, json, readJson } from "../_shared/http.ts";
 import { importLeads, importStores } from "../_shared/importer.ts";
-import { history } from "../_shared/inbound.ts";
+import { history, writeAiDraft } from "../_shared/inbound.ts";
 import { sendEmail } from "../_shared/mail/index.ts";
 import { oauthRedirectUri, oauthStartUrl } from "../_shared/mail/oauth.ts";
 import { buildContext, lintStep, render, withFooter } from "../_shared/merge.ts";
 import { ensureVapid, notify, testTelegram } from "../_shared/notify.ts";
+import { describeAiError, noteAiFailure, noteAiSuccess, operatorView, patchState } from "../_shared/operator.ts";
 import { getSecret, OWNER_EDITABLE, type SecretName, setSecret } from "../_shared/secrets.ts";
 import { sendDraft, sendReply } from "../_shared/send.ts";
 import { wrap } from "../_shared/serve.ts";
@@ -111,6 +112,7 @@ async function status({ req }: Ctx) {
       instagram: `${FUNCTIONS_BASE}/instagram-webhook`,
       oauth_redirect: oauthRedirectUri(),
     },
+    operator: await operatorView(settings),
     mock_providers: MOCK_PROVIDERS,
   };
 }
@@ -131,6 +133,8 @@ async function saveSecret({ p }: Ctx) {
   const value = typeof p.value === "string" ? p.value.trim() : "";
   await setSecret(name, value || null);
   await logEvent(value ? "secret_set" : "secret_cleared", "owner", { name });
+  // A new backup AI key gets a fresh try at once (after a credits or key error).
+  if (name === "anthropic_api_key") await patchState({ backup_error: null, backup_error_at: null });
   return { ok: true, name, set: !!value };
 }
 
@@ -259,19 +263,24 @@ async function setCampaignStatus({ p }: Ctx, status: "paused" | "running" | "don
 // ---------------------------------------------------------------------------
 
 async function generateDraft({ p }: Ctx) {
-  if (!(await getSecret("anthropic_api_key"))) throw new HttpError(409, "Add an Anthropic API key in Settings → AI, or let Claude Duet write the draft");
+  if (!(await getSecret("anthropic_api_key"))) throw new HttpError(409, "Save an Anthropic API key in Settings → Backup, use a quick reply, or ask Duet to write the draft");
   const thread = await must<{ id: string; lead_id: string; channel: "email" | "whatsapp" | "instagram"; subject: string | null }>(
     db().from("threads").select("id, lead_id, channel, subject").eq("id", id(p.thread_id, "thread_id")).single(),
   );
   const lead = await must<Lead>(db().from("leads").select("*").eq("id", thread.lead_id).single());
-  const draft = await draftReply(lead, await history(lead.id), thread.channel);
-  if (!draft) throw new HttpError(502, "The AI could not write a draft for this one. Write it yourself or ask Duet.");
-  await db().from("drafts").update({ status: "skipped" }).eq("thread_id", thread.id).eq("status", "waiting");
-  const row = await must<Row>(db().from("drafts").insert({
-    thread_id: thread.id, lead_id: lead.id, channel: thread.channel,
-    subject: thread.channel === "email" ? (draft.subject || (thread.subject ? `Re: ${thread.subject.replace(/^re:\s*/i, "")}` : null)) : null,
-    body: draft.body, created_by: "ai",
-  }).select("*").single());
+  let row: Row | null;
+  try {
+    row = await writeAiDraft(thread, lead, await history(lead.id));
+  } catch (e) {
+    const d = describeAiError(e);
+    if (d.kind === "account") {
+      await noteAiFailure(e);
+      throw new HttpError(402, `${d.message} Meanwhile, use a quick reply or ask Duet.`);
+    }
+    throw new HttpError(502, "The AI didn't answer just now. Try again in a minute, or use a quick reply.");
+  }
+  if (!row) throw new HttpError(502, "The AI could not write a draft for this one. Write it yourself or ask Duet.");
+  await noteAiSuccess();
   return row;
 }
 
@@ -307,6 +316,7 @@ const ACTIONS: Record<string, (c: Ctx) => Promise<unknown>> = {
     return await sendReply({ leadId: id(p.lead_id, "lead_id"), channel, body: text(p.body, "Message"), subject: opt(p.subject) ?? null, actor: "owner", approvedVia: "app" });
   },
   generate_draft: generateDraft,
+  operator_check: async () => await operatorWatch(),
   classify: async ({ p }) => await core.classifyMessage(id(p.message_id, "message_id"), String(p.classification ?? ""), "owner"),
   mark_read: async ({ p }) => {
     await must(db().from("threads").update({ unread_count: 0 }).eq("id", id(p.thread_id, "thread_id")));

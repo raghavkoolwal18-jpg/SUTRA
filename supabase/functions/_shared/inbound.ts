@@ -6,7 +6,7 @@ import { checkSenderBounces, pauseSender } from "./health.ts";
 import { type InboundMail, listInbox, MailAuthError } from "./mail/index.ts";
 import { isAutoReply, parseBounce, stripQuoted } from "./mail/parse.ts";
 import { notify } from "./notify.ts";
-import { getSecret } from "./secrets.ts";
+import { activeOperator, keywordClassify, noteAiFailure, noteAiSuccess } from "./operator.ts";
 import { getSettings } from "./settings.ts";
 import type { Lead, Sender } from "./types.ts";
 
@@ -47,10 +47,33 @@ export async function history(leadId: string): Promise<ThreadLine[]> {
   return rows.reverse().map((r) => ({ direction: r.direction, channel: r.channel, body: r.body, at: r.received_at ?? r.sent_at }));
 }
 
-/** Store an inbound message, classify it, draft a reply and notify. Returns null for duplicates. */
+/** Writes a reply draft with the backup AI; it replaces an older waiting draft on the thread. Throws API errors. */
+export async function writeAiDraft(
+  thread: { id: string | null; channel: "email" | "whatsapp" | "instagram"; subject: string | null },
+  lead: Lead,
+  lines: ThreadLine[],
+): Promise<Record<string, unknown> | null> {
+  const draft = await draftReply(lead, lines, thread.channel);
+  if (!draft) return null;
+  if (thread.id) {
+    await db().from("drafts").update({ status: "skipped", updated_at: new Date().toISOString() }).eq("thread_id", thread.id).eq("status", "waiting");
+  }
+  const subject = thread.channel === "email"
+    ? (draft.subject.trim() || (thread.subject ? `Re: ${thread.subject.replace(/^re:\s*/i, "")}` : null))
+    : null;
+  return await must<Record<string, unknown>>(db().from("drafts").insert({
+    thread_id: thread.id, lead_id: lead.id, channel: thread.channel, subject, body: draft.body, created_by: "ai",
+  }).select("*").single());
+}
+
+/**
+ * Store an inbound message, sort it, notify, and (when the backup AI is the active operator) draft a reply.
+ * While Duet is active the app leaves sorting and drafting to Duet. Returns null for duplicates.
+ */
 export async function recordInbound(input: InboundInput): Promise<{ message_id: string; classification: string | null } | null> {
   const settings = await getSettings();
-  let classification: Classification | null = input.classification ?? (input.isAuto ? "auto_reply" : quickClassify(input.body, input.subject ?? ""));
+  const initial: Classification | null = input.classification ?? (input.isAuto ? "auto_reply" : quickClassify(input.body, input.subject ?? ""));
+  let classification = initial;
   const { data, error } = await db().from("messages").insert({
     lead_id: input.leadId,
     channel: input.channel,
@@ -75,19 +98,20 @@ export async function recordInbound(input: InboundInput): Promise<{ message_id: 
   const lead = await must<Lead>(db().from("leads").select("*").eq("id", input.leadId).single());
   await logEvent("message_received", "system", { channel: input.channel, message_id: data.id, classification }, lead.id);
 
-  const hasAi = !!(await getSecret("anthropic_api_key"));
-  const lines = hasAi ? await history(lead.id) : [];
-  if (!classification && hasAi && settings.ai.auto_classify) {
+  const operator = await activeOperator(settings);
+  let useAi = operator === "backup";
+  const lines = useAi ? await history(lead.id) : [];
+  if (!classification && useAi && settings.ai.auto_classify) {
     try {
       const out = await classifyReply(lead, lines.slice(0, -1), input.body);
-      if (out) {
-        classification = out.classification;
-        await db().from("messages").update({ classification }).eq("id", data.id);
-      }
+      if (out) classification = out.classification;
     } catch (e) {
-      console.error("classify failed", e);
+      if (await noteAiFailure(e)) useAi = false;
     }
   }
+  // No AI on this reply: sort the clear cases by keywords (Duet sorts its own).
+  if (!classification && operator !== "duet") classification = keywordClassify(input.body);
+  if (classification !== initial) await db().from("messages").update({ classification }).eq("id", data.id);
 
   if (classification === "auto_reply") return { message_id: data.id, classification };
 
@@ -100,18 +124,14 @@ export async function recordInbound(input: InboundInput): Promise<{ message_id: 
     tag: `thread-${data.thread_id ?? data.id}`,
   });
 
-  if (hasAi && settings.ai.auto_draft && classification !== "unsubscribe") {
+  if (useAi && settings.ai.auto_draft && classification !== "unsubscribe") {
     try {
-      const draft = await draftReply(lead, lines, input.channel);
-      if (draft) {
-        await db().from("drafts").insert({
-          thread_id: data.thread_id, lead_id: lead.id, channel: input.channel,
-          subject: draft.subject || null, body: draft.body, created_by: "ai",
-        });
-      }
+      await writeAiDraft({ id: data.thread_id, channel: input.channel, subject: input.subject ?? null }, lead, lines);
+      await noteAiSuccess();
     } catch (e) {
-      console.error("draft failed", e);
+      await noteAiFailure(e);
     }
+    if (data.thread_id) await db().from("threads").update({ backup_attempt_at: new Date().toISOString() }).eq("id", data.thread_id);
   }
   return { message_id: data.id, classification };
 }
@@ -219,7 +239,7 @@ export async function pollInboxes(): Promise<{ mailboxes: number; received: numb
       out.errors.push(`${sender.email}: ${msg}`);
       if (e instanceof MailAuthError) {
         await db().from("senders").update({ token_status: "error", token_error: msg }).eq("id", sender.id);
-        await notify({ type: "auto_pause", title: `Mailbox disconnected: ${sender.email}`, body: "Reconnect it in Settings → Mailboxes.", url: "/settings#senders" });
+        await notify({ type: "auto_pause", title: `Mailbox disconnected: ${sender.email}`, body: "Reconnect it in Settings → Mailboxes.", url: "/settings#mailboxes" });
       }
     }
   }

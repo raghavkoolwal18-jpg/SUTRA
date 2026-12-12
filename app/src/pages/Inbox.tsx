@@ -6,7 +6,8 @@ import { q, supabase } from "../lib/supabase";
 import { api } from "../lib/api";
 import type { Channel, Draft, Lead, Message, Thread } from "../lib/types";
 import { CLASSES } from "../lib/types";
-import { ago, CHANNEL_LABEL, CLASS_LABEL, dateTime, errorText, flag, place, STAGE_LABEL, windowLeft } from "../lib/format";
+import { ago, CHANNEL_LABEL, CLASS_LABEL, dateTime, errorText, fillTemplate, flag, place, STAGE_LABEL, windowLeft } from "../lib/format";
+import { useStatus } from "../lib/hooks";
 import { Page, PageHeader } from "../components/Layout";
 import { Badge, Button, Card, ChannelIcon, Confirm, Empty, Input, Loading, Segmented, Select, Sheet, Textarea, cx, useToast } from "../components/ui";
 
@@ -279,7 +280,7 @@ function DraftCard({ d, lead, windows, onDone }: { d: Draft; lead: Lead; windows
   return (
     <div className="mb-3 rounded-2xl border border-maroon/30 bg-maroon-soft/40 p-3">
       <div className="mb-2 flex items-center gap-2 text-xs">
-        <Badge tone="maroon">{d.created_by === "agent" ? <><Bot className="size-3" />Draft by Duet</> : d.created_by === "ai" ? <><Sparkles className="size-3" />AI draft</> : "Your draft"}</Badge>
+        <Badge tone="maroon">{d.created_by === "agent" ? <><Bot className="size-3" />Draft by Duet</> : d.created_by === "ai" ? <><Sparkles className="size-3" />Backup AI draft</> : "Your draft"}</Badge>
         <ChannelIcon channel={d.channel} className="size-3.5" /><span className="text-muted">{CHANNEL_LABEL[d.channel]} · {ago(d.created_at)}</span>
         {w && <span className={cx("ml-auto", w.open ? "text-ok" : "text-bad")}>{w.label}</span>}
       </div>
@@ -313,6 +314,12 @@ function Composer({ thread, lead, windows, onSent, hasDraft }: { thread: Thread;
     onSuccess: () => { toast.ok("Sent"); setBody(""); setSubject(""); setAsk(false); onSent(); },
     onError: (e) => { toast.bad(errorText(e)); setAsk(false); },
   });
+  const status = useStatus();
+  const templates = (status.data?.settings?.reply_templates ?? []) as { id: string; label: string; body: string }[];
+  const useTemplate = (body: string) => {
+    const text = fillTemplate(body, lead, { wholesale_link: status.data?.settings?.wholesale_link });
+    setBody((b) => (b.trim() ? `${b.trimEnd()}\n\n${text}` : text));
+  };
   const gen = useMutation({
     mutationFn: () => api("generate_draft", { thread_id: thread.id }),
     onSuccess: () => { toast.ok("Draft written. Check it above."); onSent(); },
@@ -327,6 +334,16 @@ function Composer({ thread, lead, windows, onSent, hasDraft }: { thread: Thread;
         <Button size="sm" variant="ghost" className="ml-auto" onClick={() => gen.mutate()} loading={gen.isPending}><Wand2 className="size-4" />AI draft</Button>
       </div>
       {channel === "email" && <Input className="mb-2 h-9" value={subject} onChange={(e) => setSubject(e.target.value)} placeholder={`Re: ${thread.subject ?? "(same subject)"}`} />}
+      {templates.length > 0 && (
+        <div className="mb-2 flex gap-1.5 overflow-x-auto pb-0.5 scroll-thin" role="group" aria-label="Quick replies">
+          {templates.map((t) => (
+            <button key={t.id} type="button" onClick={() => useTemplate(t.body)}
+              className="shrink-0 rounded-full border border-line bg-paper px-2.5 py-1 text-xs text-ink/80 transition hover:border-maroon/40 hover:text-maroon">
+              {t.label}
+            </button>
+          ))}
+        </div>
+      )}
       <div className="flex items-end gap-2">
         <Textarea rows={3} className="min-h-0" value={body} onChange={(e) => setBody(e.target.value)} placeholder={w && !w.open ? "WhatsApp and Instagram replies only work within 24 hours of their last message" : "Write a reply…"} />
         <Button variant="primary" className="h-11" disabled={!body.trim() || (w !== null && !w.open)} onClick={() => setAsk(true)} aria-label="Send"><Send className="size-4" /></Button>

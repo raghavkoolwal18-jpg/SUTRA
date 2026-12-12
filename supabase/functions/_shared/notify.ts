@@ -14,6 +14,7 @@ export type NotifyType =
   | "daily_summary"
   | "draft_ready"
   | "suspicious_stores"
+  | "operator"
   | "test";
 
 export interface Notice {

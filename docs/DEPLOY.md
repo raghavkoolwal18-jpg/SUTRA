@@ -18,7 +18,7 @@ About 45 minutes the first time, plus Meta/Google approvals that run in the back
 | MillionVerifier | checks every email before the first send | pay per check |
 | Meta developer app | WhatsApp Cloud API (new SIM) and Instagram replies | free; WhatsApp charges per conversation |
 | Claude plan with Duet (Max recommended) | the operator | see your plan |
-| Anthropic API key (optional) | lets the app sort and draft by itself when Duet isn't running | pay per use |
+| Anthropic API key (Claude Console) | the backup when Duet stops: sorts replies and drafts answers when your Claude plan's limit is reached | pay per use, a few rupees per reply; set a spend limit |
 
 To reach 500+ touches a day: about 300 to 350 emails (3 sending domains × 3 to 4 mailboxes once warmed up),
 30 WhatsApp and 35 Instagram DMs, plus follow-ups. Start smaller; the caps ramp up by themselves.
@@ -44,7 +44,8 @@ To reach 500+ touches a day: about 300 to 350 emails (3 sending domains × 3 to 
 
 ## 2. App (Netlify)
 
-1. Netlify → **Add new site → Import an existing project** → pick this GitHub repository.
+1. Netlify → **Add new project** (older screens: **Add new site**) **→ Import an existing project** → pick
+   this GitHub repository.
    The `netlify.toml` at the root already says: base `app`, build `npm ci && npm run build`, publish `dist`.
 2. **Site settings → Environment variables**:
    - `VITE_SUPABASE_URL` = `https://<ref>.supabase.co`
@@ -67,27 +68,31 @@ To reach 500+ touches a day: about 300 to 350 emails (3 sending domains × 3 to 
 
 **Settings → Setup** lists every step with a tick:
 
-1. **Sending domains**: add the second domain; add your main domain too, marked as main (it's never used
-   for cold email). In your DNS provider add SPF, DKIM (from Google/Microsoft) and DMARC
-   (`v=DMARC1; p=none; rua=mailto:you@yourdomain`), then **Check DNS**.
+1. **Sending domains**: add the second domain; add your main domain too, with **It's my main website
+   domain** ticked (it's never used for cold email). In your DNS provider add SPF, DKIM (from
+   Google/Microsoft) and DMARC (`v=DMARC1; p=none; rua=mailto:you@yourdomain`), then **Check DNS**.
 2. **Mailboxes**:
    - Google: Google Cloud Console → create an OAuth client (Web application), add the **Redirect URI** shown
      in the app, enable the Gmail API, and add your Workspace as an internal app. Paste the client ID and
      secret in the app.
    - Microsoft: Entra admin center → App registrations → new app, redirect URI from the app, API permissions
      `Mail.Send`, `Mail.ReadWrite`, `offline_access`, `User.Read`; create a client secret. Paste both in the app.
-   - Then **Connect** each mailbox. Keep **Cold sending** off while it warms up (about 2 weeks).
+   - Then connect each mailbox (**Connect a mailbox → Google Workspace / Microsoft 365**). Keep **Cold
+     sending** off while it warms up (about 2 weeks).
 3. **MillionVerifier** API key.
 4. **Start the scheduler** (one tap). It sends, checks inboxes every 2 minutes, verifies emails and sends
    the 9 pm summary.
 5. **Claude Duet**: create the agent key and connect Duet (see `duet/README.md`).
-6. **WhatsApp**: keep **Manual** mode (the app prepares each message and you send it from the phone), or
+6. **Backup when Duet stops**: in the Claude Console (console.anthropic.com) add prepaid credits, set a
+   monthly spend limit and create an API key; paste it here and keep the mode on **Auto**. If Duet's plan
+   limit is reached, the backup drafts replies until Duet is back (see `duet/README.md`).
+7. **WhatsApp**: keep **Manual** mode (the app prepares each message and you send it from the phone), or
    register the new SIM's number on WhatsApp Cloud API and fill in the IDs, token, app secret and
    verify token. Webhook URL is shown in the app. The first message to a store must be an approved
    template; free text works only within 24 hours of their last message.
-7. **Instagram**: connect @sutra.jewelry (professional account) to the Meta app for incoming DMs; webhook
+8. **Instagram**: connect @sutra.jewelry (professional account) to the Meta app for incoming DMs; webhook
    URL is in the app. New DMs are sent by hand from the DM queue.
-8. **Email details**: check the footer (address and opt-out line) and set your wholesale link.
+9. **Email details**: check the footer (address and opt-out line) and set your wholesale link.
 
 Then: **Stores** fills up as Duet researches, **Push** sends completed stores to outreach, and
 **Campaigns → New** sets up the sequence. Nothing goes out until you tap **Approve & launch**.
@@ -99,6 +104,7 @@ Then: **Stores** fills up as Duet researches, **Push** sends completed stores to
 - The agent key is stored as a hash, rate-limited (60 calls a minute) and can be revoked in one tap.
 - Duet can't launch campaigns, can't send without your approval of the exact text, can't approve
   suspicious stores and can't undo do-not-contact.
+- The backup AI only drafts: nothing it writes is sent without your tap.
 - Every send, pause and agent call is logged in `events`.
 - Bounce or complaint spikes pause a mailbox or domain automatically; the kill switch stops everything.
 
@@ -117,6 +123,8 @@ Then: **Stores** fills up as Duet researches, **Push** sends completed stores to
 
 `dev/start-local.sh` starts a throwaway stack (Postgres 16, PostgREST and a small gateway that runs the
 Edge Functions with simulated email/WhatsApp/Instagram), and `deno run -A dev/e2e.ts` runs the end-to-end
-test (security, connector, stores, campaigns, sending, replies, webhooks). `dev/test-logic.sql` tests the
+test (security, connector, stores, campaigns, sending, replies, webhooks, the backup when Duet stops).
+In that test mode the Anthropic key `mock-ok` gives canned AI answers and `mock-no-credit` acts like an
+account without credits. `dev/test-logic.sql` tests the
 database rules. Point the app at it with `app/.env.local` (`VITE_SUPABASE_URL=http://127.0.0.1:54321`,
 the anon key from `dev/.local-keys.json`, `VITE_DISABLE_REALTIME=1`).
