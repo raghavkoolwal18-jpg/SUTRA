@@ -1,0 +1,141 @@
+// Turns due sequence steps into queued messages (email, WhatsApp, Instagram DM queue).
+import { db, maybe, must } from "./db.ts";
+import { buildContext, render } from "./merge.ts";
+import { getSettings } from "./settings.ts";
+import type { Lead, Step } from "./types.ts";
+import { fillTemplate } from "./whatsapp.ts";
+
+interface Due {
+  enrollment_id: string;
+  campaign_id: string;
+  lead_id: string;
+  step_no: number;
+  sender_id: string | null;
+}
+
+// Sender fields are filled in at send time, when the mailbox is known.
+const KEEP_SENDER = { display_name: "{sender_name}" };
+
+function senderSafeContext(lead: Lead, wholesale: string) {
+  const ctx = buildContext(lead, KEEP_SENDER, { wholesale_link: wholesale });
+  ctx.sender_first_name = "{sender_first_name}";
+  return ctx;
+}
+
+export type Resolved = "email" | "whatsapp" | "instagram" | null;
+
+export function resolveChannel(step: Pick<Step, "channel">, lead: Lead): Resolved {
+  const emailOk = !!lead.email && ["ok", "catch_all"].includes(lead.email_status);
+  const waOk = !!lead.phone_e164 && lead.whatsapp_ok;
+  const igOk = !!lead.instagram_handle;
+  switch (step.channel) {
+    case "email": return emailOk ? "email" : null;
+    case "whatsapp": return waOk ? "whatsapp" : null;
+    case "instagram": return igOk ? "instagram" : null;
+    case "social":
+      // WhatsApp only to numbers the business publishes itself; otherwise an Instagram DM.
+      if (waOk && lead.published_whatsapp) return "whatsapp";
+      if (igOk) return "instagram";
+      return null;
+  }
+  return null;
+}
+
+export async function scheduleDueSteps(limit = 200): Promise<{ queued: number; skipped: number }> {
+  const settings = await getSettings();
+  const due = await must<Due[]>(db().rpc("claim_due_enrollments", { p_limit: limit }));
+  let queued = 0;
+  let skipped = 0;
+  if (!due.length) return { queued, skipped };
+
+  const leadIds = [...new Set(due.map((d) => d.lead_id))];
+  const campaignIds = [...new Set(due.map((d) => d.campaign_id))];
+  const leads = new Map<string, Lead>();
+  for (let i = 0; i < leadIds.length; i += 100) {
+    const rows = await must<Lead[]>(db().from("leads").select("*").in("id", leadIds.slice(i, i + 100)));
+    rows.forEach((l) => leads.set(l.id, l));
+  }
+  const steps = await must<Step[]>(db().from("sequence_steps").select("*").in("campaign_id", campaignIds));
+  const stepOf = (c: string, n: number) => steps.find((s) => s.campaign_id === c && s.step_no === n);
+  const templates = await must<{ name: string; language: string; body_text: string | null; status: string | null }[]>(
+    db().from("wa_templates").select("name, language, body_text, status"),
+  );
+
+  for (const d of due) {
+    const lead = leads.get(d.lead_id);
+    const step = stepOf(d.campaign_id, d.step_no);
+    if (!lead || !step) {
+      await db().rpc("advance_enrollment", { p_enrollment_id: d.enrollment_id, p_done_step: d.step_no });
+      skipped++;
+      continue;
+    }
+    if (lead.do_not_contact) {
+      await db().from("enrollments").update({ status: "stopped" }).eq("id", d.enrollment_id).eq("status", "active");
+      skipped++;
+      continue;
+    }
+    const channel = resolveChannel(step, lead);
+    if (!channel) {
+      await db().rpc("advance_enrollment", { p_enrollment_id: d.enrollment_id, p_done_step: d.step_no });
+      skipped++;
+      continue;
+    }
+    const ctx = senderSafeContext(lead, settings.wholesale_link);
+    const row: Record<string, unknown> = {
+      lead_id: lead.id,
+      channel,
+      direction: "out",
+      campaign_id: d.campaign_id,
+      enrollment_id: d.enrollment_id,
+      step_no: d.step_no,
+      status: "queued",
+      scheduled_for: new Date().toISOString(),
+      actor: "system",
+    };
+
+    if (channel === "email") {
+      const enr = await maybe<{ sender_id: string | null; email_thread_key: string | null; email_subject: string | null; last_rfc_message_id: string | null }>(
+        db().from("enrollments").select("sender_id, email_thread_key, email_subject, last_rfc_message_id").eq("id", d.enrollment_id).maybeSingle(),
+      );
+      const inThread = step.is_followup_in_thread && !!enr?.email_subject;
+      row.to_address = lead.email;
+      row.subject = inThread
+        ? (/^re:/i.test(enr!.email_subject!) ? enr!.email_subject : `Re: ${enr!.email_subject}`)
+        : render(step.subject_template, ctx);
+      row.body = render(step.body_template, ctx);
+      if (enr?.sender_id) row.sender_id = enr.sender_id; // follow-ups stay with the first mailbox
+      if (inThread) {
+        row.thread_key = enr!.email_thread_key;
+        row.in_reply_to = enr!.last_rfc_message_id;
+      }
+    } else if (channel === "whatsapp") {
+      row.to_address = lead.phone_e164;
+      const params = (step.wa_template_params ?? []).map((p) => render(String(p), ctx).replace(/\{sender_(first_)?name\}/g, settings.owner_name));
+      const tpl = step.wa_template_name
+        ? templates.find((t) => t.name === step.wa_template_name && t.language === (step.wa_template_lang || "en"))
+        : null;
+      if (step.wa_template_name) {
+        row.wa_template = { name: step.wa_template_name, lang: step.wa_template_lang || "en", params };
+      }
+      const text = step.body_template?.trim()
+        ? render(step.body_template, ctx)
+        : tpl?.body_text ? fillTemplate(tpl.body_text, params) : "";
+      row.body = text.replace(/\{sender_(first_)?name\}/g, settings.owner_name);
+      // Without an approved template (or in manual mode) it goes to the manual WhatsApp queue.
+      row.is_manual = settings.whatsapp.send_mode !== "api" || !step.wa_template_name || (tpl?.status ?? "APPROVED") !== "APPROVED";
+    } else {
+      row.to_address = lead.instagram_handle;
+      row.body = render(step.body_template, ctx).replace(/\{sender_(first_)?name\}/g, settings.owner_name);
+      row.is_manual = true; // cold DMs are always sent by hand (DM queue)
+    }
+
+    const { error } = await db().from("messages").insert(row);
+    if (error) {
+      console.error("queue step failed", d.enrollment_id, error.message);
+      // Give it back to the scheduler in 15 minutes.
+      await db().from("enrollments").update({ next_due_at: new Date(Date.now() + 15 * 60_000).toISOString() }).eq("id", d.enrollment_id);
+      skipped++;
+    } else queued++;
+  }
+  return { queued, skipped };
+}

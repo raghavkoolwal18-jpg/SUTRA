@@ -1,0 +1,126 @@
+import { db, must } from "./db.ts";
+
+export interface Settings {
+  kill_switch: boolean;
+  channel_paused: { email: boolean; whatsapp: boolean; instagram: boolean };
+  global_email_cap: number;
+  wa_daily_cap: number;
+  dm_daily_cap: number;
+  daily_touch_target: number;
+  region_split: { india: number; international: number };
+  business_hours: { start: string; end: string; india_days: number[]; intl_days: number[] };
+  wa_hours: { start: string; end: string };
+  catch_all_share: number;
+  pause_days_after_sequence: number;
+  manual_queue_expiry_days: number;
+  footer_text: string;
+  unsubscribe_mailto: string;
+  wholesale_link: string;
+  owner_name: string;
+  app_url: string;
+  notify: Record<string, boolean>;
+  telegram_chat_id: string;
+  whatsapp: {
+    send_mode: "manual" | "api";
+    phone_number_id: string;
+    waba_id: string;
+    app_id: string;
+    display_phone: string;
+    quality_rating: string | null;
+    messaging_limit: string | null;
+    graph_version: string;
+  };
+  instagram: { ig_user_id: string; username: string; graph_version: string };
+  ai: { model: string; auto_classify: boolean; auto_draft: boolean; brand_brief: string };
+  google_oauth: { client_id: string };
+  microsoft_oauth: { client_id: string; tenant: string };
+  email_capture_unknown: boolean;
+  research_target_completed: number;
+  vapid_public_key: string;
+  agent_send_mode: "chat" | "app_only";
+  agent_can_enroll_running: boolean;
+  dm_paused_until: string | null;
+  warmup_filter: string[];
+  channel_paused_by?: Record<string, string>;
+  google_sheet_id?: string;
+  last_suspicious_alert?: string;
+  wa_next_send_at?: string;
+  [key: string]: unknown;
+}
+
+export const DEFAULT_SETTINGS: Settings = {
+  kill_switch: false,
+  channel_paused: { email: false, whatsapp: false, instagram: false },
+  global_email_cap: 450,
+  wa_daily_cap: 30,
+  dm_daily_cap: 35,
+  daily_touch_target: 500,
+  region_split: { india: 65, international: 35 },
+  business_hours: { start: "09:30", end: "18:00", india_days: [1, 2, 3, 4, 5, 6], intl_days: [1, 2, 3, 4, 5] },
+  wa_hours: { start: "10:00", end: "19:00" },
+  catch_all_share: 0.1,
+  pause_days_after_sequence: 60,
+  manual_queue_expiry_days: 3,
+  footer_text:
+    "SUTRA · Handcrafted 925 silver jewellery\n2290, 2nd floor, Ram Lala Ji Ka Rasta, Johari Bazar, Jaipur 302003, India\nNot relevant? Reply 'no' and I won't write again.",
+  unsubscribe_mailto: "",
+  wholesale_link: "",
+  owner_name: "Raghav",
+  app_url: "",
+  notify: {
+    new_reply: true,
+    interested: true,
+    auto_pause: true,
+    wa_quality: true,
+    daily_summary: true,
+    draft_ready: true,
+    suspicious_stores: true,
+  },
+  telegram_chat_id: "",
+  whatsapp: {
+    send_mode: "manual",
+    phone_number_id: "",
+    waba_id: "",
+    app_id: "",
+    display_phone: "",
+    quality_rating: null,
+    messaging_limit: null,
+    graph_version: "v21.0",
+  },
+  instagram: { ig_user_id: "", username: "sutra.jewelry", graph_version: "v21.0" },
+  ai: { model: "claude-sonnet-5-5", auto_classify: true, auto_draft: true, brand_brief: "" },
+  google_oauth: { client_id: "" },
+  microsoft_oauth: { client_id: "", tenant: "common" },
+  email_capture_unknown: false,
+  research_target_completed: 60,
+  vapid_public_key: "",
+  agent_send_mode: "chat",
+  agent_can_enroll_running: false,
+  dm_paused_until: null,
+  warmup_filter: [],
+};
+
+function isObject(v: unknown): v is Record<string, unknown> {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+
+export async function getSettings(): Promise<Settings> {
+  const rows = await must<{ key: string; value: unknown }[]>(db().from("settings").select("key, value"));
+  const out: Record<string, unknown> = structuredClone(DEFAULT_SETTINGS);
+  for (const { key, value } of rows) {
+    const def = (DEFAULT_SETTINGS as Record<string, unknown>)[key];
+    out[key] = isObject(def) && isObject(value) ? { ...def, ...value } : value;
+  }
+  return out as Settings;
+}
+
+export async function setSetting(key: string, value: unknown): Promise<void> {
+  await must(db().from("settings").upsert({ key, value, updated_at: new Date().toISOString() }));
+}
+
+/** Merge fields into an object-valued setting. */
+export async function patchSetting(key: string, patch: Record<string, unknown>): Promise<void> {
+  const current = await getSettings();
+  const base = isObject(current[key]) ? current[key] as Record<string, unknown> : {};
+  await setSetting(key, { ...base, ...patch });
+}

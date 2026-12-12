@@ -1,0 +1,50 @@
+# Supabase project config for the SUTRA B2B Command Center.
+# Deploy with: supabase link --project-ref <ref> && supabase db push && supabase functions deploy
+project_id = "sutra-b2b"
+
+[api]
+enabled = true
+schemas = ["public"]
+max_rows = 1000
+
+[db]
+major_version = 15
+
+[auth]
+enabled = true
+# Only the owner signs in. Sign-ups stay off; the owner account is created once
+# from the Supabase dashboard (Authentication → Users → Add user).
+enable_signup = false
+site_url = "http://localhost:5173"
+additional_redirect_urls = ["http://localhost:5173"]
+jwt_expiry = 3600
+
+[auth.email]
+enable_signup = false
+enable_confirmations = false
+
+[realtime]
+enabled = true
+
+# Every function checks its own caller (owner session, agent key, cron secret or
+# Meta signature), so the gateway JWT check is off for all of them.
+[functions.app-api]
+verify_jwt = false
+
+[functions.agent]
+verify_jwt = false
+
+[functions.mcp]
+verify_jwt = false
+
+[functions.cron]
+verify_jwt = false
+
+[functions.oauth]
+verify_jwt = false
+
+[functions.whatsapp-webhook]
+verify_jwt = false
+
+[functions.instagram-webhook]
+verify_jwt = false

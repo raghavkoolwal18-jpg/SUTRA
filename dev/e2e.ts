@@ -1,0 +1,330 @@
+// Local test only: drives the whole system through its real HTTP surfaces
+// (owner app API, Claude/Duet MCP connector, agent REST API, webhooks, cron jobs).
+// Needs dev/start-local.sh running. Run: deno run -A dev/e2e.ts
+import { createClient } from "npm:@supabase/supabase-js@2.120.0";
+
+const keys = JSON.parse(await Deno.readTextFile(new URL("./.local-keys.json", import.meta.url)));
+const BASE = keys.url as string;
+const FN = `${BASE}/functions/v1`;
+let failures = 0;
+function check(name: string, cond: unknown, extra?: unknown) {
+  if (cond) console.log(`  ok   ${name}`);
+  else {
+    failures++;
+    console.log(`  FAIL ${name}`, extra !== undefined ? JSON.stringify(extra).slice(0, 600) : "");
+  }
+}
+function section(t: string) {
+  console.log(`\n== ${t}`);
+}
+
+const sb = createClient(BASE, keys.anonKey, { auth: { persistSession: false, autoRefreshToken: false } });
+const { data: login, error: loginErr } = await sb.auth.signInWithPassword({ email: keys.owner.email, password: keys.owner.password });
+if (loginErr || !login.session) throw new Error(`login failed: ${loginErr?.message}`);
+const ownerToken = login.session.access_token;
+
+async function app(action: string, params: Record<string, unknown> = {}, token = ownerToken) {
+  const res = await fetch(`${FN}/app-api`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", Origin: "http://localhost:5173" },
+    body: JSON.stringify({ action, ...params }),
+  });
+  const body = await res.json().catch(() => null);
+  return { status: res.status, body };
+}
+let agentKey = "";
+let rpcId = 0;
+async function mcp(method: string, params: Record<string, unknown> = {}, key = agentKey) {
+  const res = await fetch(`${FN}/mcp`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: ++rpcId, method, params }),
+  });
+  const body = res.status === 202 ? null : await res.json().catch(() => null);
+  return { status: res.status, body };
+}
+async function tool(name: string, args: Record<string, unknown> = {}) {
+  const r = await mcp("tools/call", { name, arguments: args });
+  const result = r.body?.result;
+  const text = result?.content?.[0]?.text ?? "";
+  let data: unknown = text;
+  try { data = JSON.parse(text); } catch { /* error text */ }
+  return { isError: !!result?.isError, data: data as any, text };
+}
+
+// ---------------------------------------------------------------------------
+section("Owner setup");
+const st = await app("status");
+check("status works for the owner", st.status === 200 && Array.isArray(st.body?.checklist), st);
+check("VAPID key generated", typeof st.body?.vapid_public_key === "string" && st.body.vapid_public_key.length > 80);
+check("connector URL is the mcp function", String(st.body?.connector?.mcp_url).endsWith("/functions/v1/mcp"), st.body?.connector);
+const keyRes = await app("regenerate_agent_key");
+agentKey = keyRes.body?.key ?? "";
+check("agent key created (shown once)", agentKey.startsWith("sutra_") && keyRes.body?.header_value === `Bearer ${agentKey}`, keyRes);
+const st2 = await app("status");
+check("status now shows the agent key exists (value never returned)", st2.body?.connector?.has_key === true && !JSON.stringify(st2.body).includes(agentKey));
+
+// business hours wide open so the test does not depend on the clock
+await sb.from("settings").upsert({ key: "business_hours", value: { start: "00:00", end: "23:59", india_days: [0, 1, 2, 3, 4, 5, 6], intl_days: [0, 1, 2, 3, 4, 5, 6] } });
+await sb.from("settings").upsert({ key: "wa_hours", value: { start: "00:00", end: "23:59" } });
+
+// ---------------------------------------------------------------------------
+section("Security");
+const noKey = await mcp("tools/list", {}, "");
+check("MCP without a key → 401", noKey.status === 401, noKey);
+const badKey = await mcp("tools/list", {}, "sutra_wrong");
+check("MCP with a wrong key → 401", badKey.status === 401, badKey);
+const agentOnApp = await app("status", {}, agentKey);
+check("agent key cannot use the owner API", agentOnApp.status === 401 || agentOnApp.status === 403, agentOnApp);
+const now = Math.floor(Date.now() / 1000);
+const enc = new TextEncoder();
+const hkey = await crypto.subtle.importKey("raw", enc.encode(keys.secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+const b64u = (b: Uint8Array) => btoa(String.fromCharCode(...b)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+const h = b64u(enc.encode(JSON.stringify({ alg: "HS256", typ: "JWT" })));
+const pl = b64u(enc.encode(JSON.stringify({ sub: crypto.randomUUID(), role: "authenticated", aud: "authenticated", email: "intruder@x.test", iat: now, exp: now + 600 })));
+const intruder = `${h}.${pl}.${b64u(new Uint8Array(await crypto.subtle.sign("HMAC", hkey, enc.encode(`${h}.${pl}`))))}`;
+const intr = await app("status", {}, intruder);
+check("another signed-in user is refused (403)", intr.status === 403, intr);
+const anon = createClient(BASE, keys.anonKey, { auth: { persistSession: false } });
+const anonRead = await anon.from("leads").select("id").limit(1);
+check("anonymous visitors read nothing", (anonRead.data ?? []).length === 0);
+const anonSecrets = await anon.from("app_secrets").select("*");
+check("secrets table is not readable without the service role", !!anonSecrets.error || (anonSecrets.data ?? []).length === 0);
+const ownerSecrets = await sb.from("app_secrets").select("*");
+check("secrets table is not readable even by the owner's session", !!ownerSecrets.error || (ownerSecrets.data ?? []).length === 0, ownerSecrets.data);
+
+// ---------------------------------------------------------------------------
+section("Claude Duet connector (MCP)");
+const init = await mcp("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "1" } });
+check("initialize negotiates the protocol", init.body?.result?.protocolVersion === "2025-06-18" && !!init.body?.result?.instructions, init.body);
+const notif = await mcp("notifications/initialized");
+check("notifications get 202", notif.status === 202, notif);
+const list = await mcp("tools/list");
+const tools = (list.body?.result?.tools ?? []) as { name: string; annotations?: Record<string, unknown> }[];
+check(`tools/list returns the tools (${tools.length})`, tools.length >= 25, list.body);
+check("send tool is marked destructive", tools.find((t) => t.name === "send_approved_draft")?.annotations?.destructiveHint === true);
+const sum = await tool("get_summary");
+check("get_summary works", !sum.isError && "kill_switch" in sum.data, sum.text);
+
+// Stores: research → dedupe → save → push
+const stores = [
+  { name: "Silver Lining Jewels", city: "Mumbai", country: "India", website: "https://silverlining.example.in", instagram_handle: "@silverlining.jewels",
+    email: "hello@silverlining.example.in", email_source_url: "https://silverlining.example.in/contact", phone_e164: "+919812345601", whatsapp_status: "listed",
+    instagram_status: "verified_active", store_type: "silver_jewellery_store", sells_silver: "yes", fit_score: 85, source: "website",
+    evidence_urls: ["https://silverlining.example.in"], legit_checks: { website_store: true, listing_address: true, instagram_active: true, jewellery_retailer: true, contact_official: true, not_manufacturer: true } },
+  { name: "Kundan Kraft Boutique", city: "Pune", country: "India", website: "https://kundankraft.example.in", instagram_handle: "kundankraft",
+    email: "orders@kundankraft.example.in", email_source_url: "https://kundankraft.example.in", phone_e164: "+919812345602", whatsapp_status: "likely",
+    instagram_status: "found", store_type: "indian_ethnic_jeweller", sells_silver: "likely", fit_score: 70, source: "google_maps",
+    legit_checks: { website_store: true, listing_address: false, instagram_active: false, jewellery_retailer: true, contact_official: false, not_manufacturer: true } },
+  { name: "Maybe Store", city: "Delhi", country: "India", instagram_handle: "maybe.store", instagram_status: "found", sells_silver: "unknown", fit_score: 40,
+    legit_checks: { website_store: false, listing_address: false, instagram_active: true, jewellery_retailer: true } },
+];
+const dup1 = await tool("check_store_duplicates", { stores });
+check("duplicate check before saving: none", !dup1.isError && dup1.data.every((d: any) => !d.duplicate), dup1.text);
+const saved = await tool("save_stores", { stores });
+check("save_stores created 3", !saved.isError && saved.data.created === 3, saved.text);
+const dup2 = await tool("check_store_duplicates", { stores: [{ name: "Silver Lining (Mumbai branch)", website: "http://www.silverlining.example.in/about" }] });
+check("same website is recognised as a duplicate", !dup2.isError && dup2.data[0].duplicate === true, dup2.text);
+const merged = await tool("save_stores", { stores: [{ name: "Silver Lining Jewels", city: "Mumbai", notes: "Owner: Priya", contact_name: "Priya Shah" }] });
+check("saving it again merges instead of duplicating", !merged.isError && merged.data.merged === 1 && merged.data.created === 0, merged.text);
+const intl = await tool("save_stores", { stores: [{ name: "Desert Rose Jewels", city: "Dubai", country: "UAE", phone_e164: "+971501234567" }] });
+const intlMerge = await tool("save_stores", { stores: [{ name: "Desert Rose Jewels", city: "Dubai", notes: "met at fair" }] });
+const intlRow = await tool("list_stores", { q: "Desert Rose" });
+check("merging a partial row keeps region, time zone and phone type", !intl.isError && !intlMerge.isError && intlRow.data[0]?.region === "international" && intlRow.data[0]?.timezone === "Asia/Dubai" && intlRow.data[0]?.phone_type === "mobile", intlRow.data[0]);
+const silverRow = (await tool("list_stores", { q: "Silver Lining" })).data[0];
+check("merge kept the Indian mobile number as mobile", silverRow?.phone_type === "mobile", silverRow);
+const verify = await app("run_job", { job: "verify-emails" });
+check("email verification job runs (mock MillionVerifier)", verify.status === 200 && verify.body.checked >= 2, verify.body);
+const legitList = await tool("list_stores", { legit: "legit" });
+const suspicious = await tool("list_stores", { legit: "suspicious" });
+check("legit store scored legit", !legitList.isError && legitList.data.some((s: any) => s.name === "Silver Lining Jewels"), legitList.text);
+const silver = legitList.data.find((s: any) => s.name === "Silver Lining Jewels");
+check("verified email makes it email-ready and completed", silver?.ready_email === true && silver?.research_status === "completed", silver);
+const susp = suspicious.data?.find?.((s: any) => s.name === "Kundan Kraft Boutique") ?? null;
+check("partly verified store is suspicious", !!susp || suspicious.data?.length >= 1, suspicious.text);
+const rs = await tool("research_summary");
+check("research_summary works", !rs.isError && typeof rs.data === "object", rs.text);
+if (susp) {
+  const pushSusp = await tool("push_stores_to_outreach", { store_ids: [susp.id] });
+  check("suspicious store is NOT pushed by the agent", pushSusp.isError || (pushSusp.data?.pushed ?? 0) === 0, pushSusp.text);
+  const approve = await tool("update_store", { store_id: susp.id, fields: { legit_override: "approved" } as never });
+  check("agent cannot approve a suspicious store", approve.isError, approve.text);
+}
+const push = await tool("push_stores_to_outreach", { store_ids: [silver.id] });
+check("legit completed store pushed to leads", !push.isError && (push.data?.pushed ?? push.data?.created ?? 0) >= 1, push.text);
+
+// Leads straight from Duet
+const imp = await tool("import_leads", {
+  leads: [
+    { store_name: "Rupa Silver House", contact_name: "Rupa Mehta", city: "Ahmedabad", country: "India", email: "rupa@rupasilver.example.in", instagram_handle: "rupasilverhouse", segment: "silver_boutique", fit_score: 4 },
+    { store_name: "Bounce Test Store", city: "Jaipur", country: "India", email: "bounce@bad.example.in", segment: "silver_boutique" },
+    { store_name: "Rupa Silver House duplicate", email: "RUPA@rupasilver.example.in" },
+  ],
+});
+check("import_leads: 2 new, duplicate skipped", !imp.isError && imp.data.created === 2 && imp.data.skipped.length >= 1, imp.text);
+await app("verify_now");
+const leadsAfter = await tool("search_leads", { q: "Rupa" });
+check("search_leads finds the lead and email verified", !leadsAfter.isError && leadsAfter.data[0]?.email_status === "ok", leadsAfter.text);
+
+// Campaign drafted by Duet, launched by the owner only
+const camp = await tool("create_campaign_draft", { name: "Test: India silver boutiques", segment_filter: { regions: ["india"], require_email: true } });
+check("campaign created as draft by the agent", !camp.isError && camp.data.campaign?.status === "draft", camp.text);
+const campaignId = camp.data.campaign?.id;
+
+// ---------------------------------------------------------------------------
+section("Owner: mailbox, preview, launch");
+const dom = await sb.from("domains").insert({ domain: "https://www.trysutra.example/" }).select().single();
+check("secondary domain added and normalised", dom.data?.domain === "trysutra.example", dom.error ?? dom.data);
+await sb.from("domains").update({ spf_ok: true, dkim_ok: true, dmarc_ok: true }).eq("id", dom.data!.id);
+const primary = await sb.from("domains").insert({ domain: "sutra.example", is_primary: true }).select().single();
+const badSender = await sb.from("senders").insert({ email: "raghav@sutra.example", provider: "mock", cold_enabled: true }).select().single();
+check("cold sending from the primary domain is blocked", !!badSender.error && /primary/i.test(badSender.error.message), badSender);
+const sender = await sb.from("senders").insert({ email: "raghav@trysutra.example", provider: "mock", display_name: "Raghav Koolwal", signature: "Raghav\nSUTRA, Jaipur", cold_enabled: true, warmup_status: "ready" }).select().single();
+check("mailbox on the secondary domain added, linked to its domain", sender.data?.domain_id === dom.data!.id, sender.error ?? sender.data);
+const prev = await app("preview_campaign", { campaign_id: campaignId });
+check("preview renders merged emails with footer", prev.status === 200 && prev.body.previews.length >= 1 && /Johari Bazar/.test(prev.body.previews[0].steps[0].body), prev.body);
+check("preview has no unknown merge fields left", !JSON.stringify(prev.body.previews).match(/\{(first_name|store|city)\}/));
+const agentLaunch = await fetch(`${FN}/agent/campaigns/${campaignId}/launch`, { method: "POST", headers: { Authorization: `Bearer ${agentKey}` } });
+check("the agent has no launch route", agentLaunch.status === 404 || agentLaunch.status === 400 || agentLaunch.status === 405, agentLaunch.status);
+await agentLaunch.body?.cancel();
+const launch = await app("launch_campaign", { campaign_id: campaignId });
+check("owner launches the campaign", launch.status === 200 && launch.body.enrolled_now >= 2, launch.body);
+
+// ---------------------------------------------------------------------------
+section("Sending (scheduler → dispatcher, mocked mailbox)");
+const sched = await app("run_job", { job: "schedule" });
+check("scheduler queued step 1", sched.status === 200 && sched.body.queued >= 2, sched.body);
+const tick1 = await app("run_job", { job: "tick" });
+check("dispatcher sent one email (gap between sends)", tick1.status === 200 && tick1.body.email.sent === 1, tick1.body);
+const tick2 = await app("run_job", { job: "tick" });
+check("second tick waits for the mailbox's 7–16 minute gap", tick2.body.email.sent === 0, tick2.body);
+const sent = await sb.from("messages").select("*").eq("direction", "out").eq("status", "sent");
+check("sent email has footer + signature, plain text", /Johari Bazar/.test(sent.data?.[0]?.body ?? "") && /Raghav/.test(sent.data?.[0]?.body ?? ""), sent.data?.[0]);
+const bounced = await sb.from("messages").select("id").eq("to_address", "bounce@bad.example.in").eq("status", "sent");
+check("invalid email was never sent", (bounced.data ?? []).length === 0);
+
+// ---------------------------------------------------------------------------
+section("Reply comes in → Duet drafts → owner approves → Duet sends");
+const first = sent.data![0];
+const { data: settingsRow } = await sb.from("settings").select("value").eq("key", "mock_inbox").maybeSingle();
+await sb.from("settings").upsert({ key: "mock_inbox", value: [...((settingsRow?.value as unknown[]) ?? []), {
+  externalId: "in-1", threadKey: first.thread_key, rfcMessageId: "<reply-1@mail.test>", inReplyTo: first.rfc_message_id,
+  fromEmail: first.to_address, fromName: "Shop owner", subject: `Re: ${first.subject}`,
+  text: "Hi, this looks lovely. Can you send your wholesale price list and MOQ?", receivedAt: new Date().toISOString(), to: "raghav@trysutra.example",
+}] });
+const poll = await app("run_job", { job: "poll-inbox" });
+check("inbox poll picked up the reply", poll.status === 200 && poll.body.received === 1, poll.body);
+const convs = await tool("list_conversations", { needs_action: true });
+check("Duet sees the reply as needing action", !convs.isError && convs.data.length >= 1, convs.text);
+const thread = convs.data[0];
+const threadId = thread.thread_id ?? thread.id;
+const msgId = (thread.messages ?? []).find((m: any) => m.direction === "in")?.id;
+const cls = await tool("classify_reply", { message_id: msgId, classification: "question" });
+check("Duet classifies the reply", !cls.isError, cls.text);
+const full = await tool("get_conversation", { thread_id: threadId });
+check("get_conversation returns history and lead", !full.isError && !!full.data.lead && (full.data.timeline ?? []).length >= 2, full.text);
+const draft = await tool("create_reply_draft", { thread_id: threadId, body: "Thank you! I'll send the line sheet with prices and MOQ today. Is WhatsApp fine for the catalogue?" });
+check("Duet saves a draft for approval", !draft.isError && draft.data.status === "waiting", draft.text);
+const noOk = await tool("send_approved_draft", { draft_id: draft.data.id, owner_approved: false });
+check("send without owner approval is refused", noOk.isError, noOk.text);
+await sb.from("settings").upsert({ key: "agent_send_mode", value: "app_only" });
+const blocked = await tool("send_approved_draft", { draft_id: draft.data.id, owner_approved: true });
+check("'approve in app only' mode blocks agent sends", blocked.isError, blocked.text);
+await sb.from("settings").upsert({ key: "agent_send_mode", value: "chat" });
+const ok = await tool("send_approved_draft", { draft_id: draft.data.id, owner_approved: true });
+check("approved draft sent in the same thread", !ok.isError && !!ok.data.message_id, ok.text);
+const reply = await sb.from("messages").select("*").eq("id", ok.data.message_id).single();
+check("reply kept the thread and subject", reply.data?.thread_key === first.thread_key && /^Re:/i.test(reply.data?.subject ?? ""), reply.data);
+const enr = await sb.from("enrollments").select("status").eq("lead_id", first.lead_id).single();
+check("their reply stopped the sequence for that lead", enr.data?.status === "replied", enr.data);
+
+// Owner path: AI draft needs a key; manual reply works
+const gen = await app("generate_draft", { thread_id: threadId });
+check("AI draft without an Anthropic key explains itself", gen.status === 409, gen.body);
+
+// ---------------------------------------------------------------------------
+section("Unsubscribe and kill switch");
+await sb.from("settings").upsert({ key: "mock_inbox", value: [{
+  externalId: "in-2", threadKey: first.thread_key, rfcMessageId: "<reply-2@mail.test>", fromEmail: first.to_address, fromName: "Shop owner",
+  subject: `Re: ${first.subject}`, text: "No thanks.", receivedAt: new Date().toISOString(), to: "raghav@trysutra.example",
+}] });
+await app("run_job", { job: "poll-inbox" });
+const lead = await sb.from("leads").select("do_not_contact, email_status").eq("id", first.lead_id).single();
+check("'No thanks' → do-not-contact", lead.data?.do_not_contact === true, lead.data);
+const dncReply = await app("send_reply", { lead_id: first.lead_id, channel: "email", body: "One more thing" });
+check("nothing can be sent to a do-not-contact lead", dncReply.status === 409 || dncReply.status === 403, dncReply.body);
+const kill = await tool("pause_sending", { scope: "all", reason: "test" });
+check("Duet can hit the kill switch", !kill.isError, kill.text);
+const unkill = await tool("resume_sending", { scope: "all" } as never);
+check("Duet cannot turn the kill switch off", unkill.isError, unkill.text);
+const tickKilled = await app("run_job", { job: "tick" });
+check("nothing sends while the kill switch is on", tickKilled.body.email.sent === 0, tickKilled.body);
+const ownerResume = await app("resume", { scope: "all" });
+check("owner turns it off", ownerResume.status === 200, ownerResume.body);
+
+// ---------------------------------------------------------------------------
+section("WhatsApp and Instagram webhooks");
+await app("set_secret", { name: "wa_app_secret", value: "wa-test-secret" });
+await app("set_secret", { name: "wa_verify_token", value: "verify-me" });
+const vr = await fetch(`${FN}/whatsapp-webhook?hub.mode=subscribe&hub.verify_token=verify-me&hub.challenge=12345`);
+check("WhatsApp webhook verification", (await vr.text()) === "12345");
+await tool("import_leads", { leads: [{ store_name: "WA Test Store", city: "Surat", country: "India", phone: "98123 45699", published_whatsapp: true }] });
+const waLead = await sb.from("leads").select("id, phone_e164").eq("store_name", "WA Test Store").single();
+check("Indian 10-digit phone stored as +91", waLead.data?.phone_e164 === "+919812345699", waLead.data);
+const waBody = JSON.stringify({ object: "whatsapp_business_account", entry: [{ changes: [{ field: "messages", value: {
+  messaging_product: "whatsapp", metadata: { phone_number_id: "1" },
+  contacts: [{ wa_id: waLead.data!.phone_e164!.slice(1), profile: { name: "Store" } }],
+  messages: [{ from: waLead.data!.phone_e164!.slice(1), id: "wamid.TEST1", timestamp: String(Math.floor(Date.now() / 1000)), type: "text", text: { body: "Hello, please share the catalogue" } }],
+} }] }] });
+const wkey = await crypto.subtle.importKey("raw", enc.encode("wa-test-secret"), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+const wsig = [...new Uint8Array(await crypto.subtle.sign("HMAC", wkey, enc.encode(waBody)))].map((b) => b.toString(16).padStart(2, "0")).join("");
+const badSig = await fetch(`${FN}/whatsapp-webhook`, { method: "POST", headers: { "X-Hub-Signature-256": "sha256=00", "Content-Type": "application/json" }, body: waBody });
+check("WhatsApp webhook rejects a bad signature", badSig.status === 401 || badSig.status === 403, badSig.status);
+await badSig.body?.cancel();
+const goodSig = await fetch(`${FN}/whatsapp-webhook`, { method: "POST", headers: { "X-Hub-Signature-256": `sha256=${wsig}`, "Content-Type": "application/json" }, body: waBody });
+check("WhatsApp webhook accepts a signed message", goodSig.status === 200, goodSig.status);
+await goodSig.body?.cancel();
+const waMsg = await sb.from("messages").select("id, lead_id, channel").eq("external_id", "wamid.TEST1").maybeSingle();
+check("WhatsApp message stored on the right lead", waMsg.data?.lead_id === waLead.data!.id, waMsg.data);
+await app("set_secret", { name: "ig_app_secret", value: "ig-test-secret" });
+const igBody = JSON.stringify({ object: "instagram", entry: [{ id: "17841400000000000", time: Date.now(), messaging: [{
+  sender: { id: "IGSID-123" }, recipient: { id: "17841400000000000" }, timestamp: Date.now(), message: { mid: "ig-mid-1", text: "Do you do wholesale?" },
+}] }] });
+const ikey = await crypto.subtle.importKey("raw", enc.encode("ig-test-secret"), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+const isig = [...new Uint8Array(await crypto.subtle.sign("HMAC", ikey, enc.encode(igBody)))].map((b) => b.toString(16).padStart(2, "0")).join("");
+const igRes = await fetch(`${FN}/instagram-webhook`, { method: "POST", headers: { "X-Hub-Signature-256": `sha256=${isig}`, "Content-Type": "application/json" }, body: igBody });
+check("Instagram webhook accepts a signed DM", igRes.status === 200, igRes.status);
+await igRes.body?.cancel();
+const igMsg = await sb.from("messages").select("id, lead_id").eq("external_id", "ig-mid-1").maybeSingle();
+check("Instagram DM stored (new lead created for an unknown sender)", !!igMsg.data?.lead_id, igMsg.data);
+
+// ---------------------------------------------------------------------------
+section("DM queue + logging a manual DM");
+const q = await tool("get_queue", { channel: "instagram" });
+check("get_queue works", !q.isError && Array.isArray(q.data.items), q.text);
+const rupa = await tool("search_leads", { q: "Rupa" });
+const logged = await tool("log_sent_message", { lead_id: rupa.data[0].id, channel: "instagram", body: "Hi Rupa! Loved your silver edit…" });
+check("Duet logs a DM it sent by hand", !logged.isError, logged.text);
+const igOut = await sb.from("messages").select("id, status, actor").eq("lead_id", rupa.data[0].id).eq("channel", "instagram").eq("direction", "out");
+check("the DM shows in the timeline as sent by the agent", igOut.data?.some((m) => m.status === "sent" && m.actor === "agent"), igOut.data);
+const cap = await tool("get_capacity");
+check("get_capacity works", !cap.isError, cap.text);
+const stats = await tool("get_stats", { group_by: "segment", range: "7d" });
+check("get_stats works", !stats.isError, stats.text);
+
+// ---------------------------------------------------------------------------
+section("Agent REST API (same rules)");
+const restSum = await fetch(`${FN}/agent/summary`, { headers: { Authorization: `Bearer ${agentKey}` } });
+check("GET /agent/summary", restSum.status === 200, restSum.status);
+await restSum.body?.cancel();
+const restRs = await fetch(`${FN}/agent/research/summary`, { headers: { "x-api-key": agentKey } });
+check("x-api-key header also works", restRs.status === 200, restRs.status);
+await restRs.body?.cancel();
+const events = await sb.from("events").select("type, actor").eq("actor", "agent").eq("type", "agent_call");
+check("every agent call is logged", (events.data ?? []).length >= 20, (events.data ?? []).length);
+const revoke = await app("revoke_agent_key");
+const afterRevoke = await mcp("tools/list");
+check("revoking the key cuts Duet off immediately", revoke.status === 200 && afterRevoke.status === 401, afterRevoke);
+
+console.log(failures ? `\n${failures} CHECK(S) FAILED` : "\nALL END-TO-END CHECKS PASSED");
+Deno.exit(failures ? 1 : 0);

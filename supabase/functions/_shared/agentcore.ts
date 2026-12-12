@@ -1,0 +1,550 @@
+// Operations shared by the agent REST API and the Claude/Duet connector (MCP).
+// Each one enforces the same rules: caps, do-not-contact, the owner's approval for launches.
+import { CLASSES } from "./ai.ts";
+import { db, maybe, must } from "./db.ts";
+import { DEFAULT_STEPS, type StepInput } from "./defaults.ts";
+import { type Actor, logEvent } from "./events.ts";
+import { HttpError } from "./http.ts";
+import { importLeads, importStores, normalizeStore } from "./importer.ts";
+import { lintStep } from "./merge.ts";
+import { notify } from "./notify.ts";
+import { sendDraft } from "./send.ts";
+import { getSettings, setSetting } from "./settings.ts";
+import { tierLimit, windowOpenUntil } from "./whatsapp.ts";
+
+type Row = Record<string, unknown>;
+const CHANNELS = ["email", "whatsapp", "instagram"] as const;
+type Channel = typeof CHANNELS[number];
+
+function clip(text: unknown, n: number): string | null {
+  if (text === null || text === undefined) return null;
+  const s = String(text);
+  return s.length > n ? s.slice(0, n) + "…" : s;
+}
+function istEndOfToday(): string {
+  const ist = new Date(Date.now() + 5.5 * 3600_000);
+  ist.setUTCHours(24, 0, 0, 0);
+  return new Date(ist.getTime() - 5.5 * 3600_000).toISOString();
+}
+function asChannel(v: unknown): Channel {
+  if (!CHANNELS.includes(v as Channel)) throw new HttpError(400, "channel must be email, whatsapp or instagram");
+  return v as Channel;
+}
+function uuid(v: unknown, name = "id"): string {
+  const s = String(v ?? "");
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s)) throw new HttpError(400, `${name} must be a UUID`);
+  return s;
+}
+
+// ---------------------------------------------------------------------------
+// Overview
+// ---------------------------------------------------------------------------
+
+export async function summary(): Promise<Row> {
+  const stats = await must<Row>(db().rpc("dashboard_stats", { p_range: "today" }));
+  const settings = await getSettings();
+  const { count: unread } = await db().from("threads").select("id", { count: "exact", head: true }).gt("unread_count", 0);
+  const dm = await queueItems("instagram", 500);
+  const wa = await queueItems("whatsapp", 500);
+  return {
+    kill_switch: settings.kill_switch,
+    channel_paused: settings.channel_paused,
+    cards: stats.cards,
+    today: stats.today,
+    channels: stats.channels,
+    unread_threads: unread ?? 0,
+    queues: { instagram_due: dm.items.length, whatsapp_due: wa.items.length, dm_paused_until: dm.paused_until },
+    research: stats.research,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Conversations
+// ---------------------------------------------------------------------------
+
+export async function listThreads(p: { needs_action?: boolean; channel?: string; unread_only?: boolean; region?: string; limit?: number; messages_per_thread?: number; body_chars?: number }): Promise<Row[]> {
+  const limit = Math.min(Math.max(p.limit ?? 10, 1), 50);
+  const per = Math.min(Math.max(p.messages_per_thread ?? 6, 1), 20);
+  const chars = Math.min(Math.max(p.body_chars ?? 1200, 100), 4000);
+  let q = db().from("threads")
+    .select("id, lead_id, channel, status, needs_action, unread_count, subject, last_message_at, last_inbound_at, leads!inner(store_name, contact_name, city, country, region, segment, stage)")
+    .order("last_inbound_at", { ascending: false, nullsFirst: false })
+    .order("last_message_at", { ascending: false })
+    .limit(limit);
+  if (p.needs_action) q = q.eq("needs_action", true);
+  if (p.unread_only) q = q.gt("unread_count", 0);
+  if (p.channel) q = q.eq("channel", asChannel(p.channel));
+  if (p.region) q = q.eq("leads.region", p.region);
+  const threads = await must<Row[]>(q);
+  if (!threads.length) return [];
+  const ids = threads.map((t) => t.id as string);
+  const msgs = await must<Row[]>(
+    db().from("messages").select("id, thread_id, direction, channel, subject, body, status, classification, actor, sent_at, received_at, created_at")
+      .in("thread_id", ids).neq("status", "cancelled").order("created_at", { ascending: false }).limit(limit * per * 2),
+  );
+  const drafts = await must<Row[]>(db().from("drafts").select("id, thread_id, body, subject, created_by, created_at").in("thread_id", ids).eq("status", "waiting"));
+  return threads.map((t) => ({
+    ...t,
+    messages: msgs.filter((m) => m.thread_id === t.id).slice(0, per).reverse()
+      .map((m) => ({ ...m, body: clip(m.body, chars) })),
+    waiting_drafts: drafts.filter((d) => d.thread_id === t.id),
+  }));
+}
+
+export async function getThread(threadId: string): Promise<Row> {
+  const thread = await maybe<Row>(db().from("threads").select("*").eq("id", uuid(threadId, "thread_id")).maybeSingle());
+  if (!thread) throw new HttpError(404, "Thread not found");
+  const lead = await getLead(thread.lead_id as string, 60);
+  const drafts = await must<Row[]>(db().from("drafts").select("*").eq("lead_id", thread.lead_id as string).eq("status", "waiting"));
+  const waUntil = await windowOpenUntil(thread.lead_id as string, "whatsapp");
+  const igUntil = await windowOpenUntil(thread.lead_id as string, "instagram");
+  return {
+    thread,
+    lead: lead.lead,
+    timeline: lead.timeline,
+    waiting_drafts: drafts,
+    reply_windows: { whatsapp_open_until: waUntil?.toISOString() ?? null, instagram_open_until: igUntil?.toISOString() ?? null },
+  };
+}
+
+export async function classifyMessage(messageId: string, classification: string, actor: Actor): Promise<Row> {
+  if (!(CLASSES as readonly string[]).includes(classification)) throw new HttpError(400, `classification must be one of ${CLASSES.join(", ")}`);
+  const row = await maybe<Row>(
+    db().from("messages").update({ classification }).eq("id", uuid(messageId, "message_id")).eq("direction", "in").select("id, lead_id, classification").maybeSingle(),
+  );
+  if (!row) throw new HttpError(404, "Inbound message not found");
+  await logEvent("message_classified", actor, { message_id: messageId, classification }, row.lead_id as string);
+  if (classification === "interested") {
+    const lead = await maybe<{ store_name: string }>(db().from("leads").select("store_name").eq("id", row.lead_id as string).maybeSingle());
+    await notify({ type: "interested", title: `🔥 Interested: ${lead?.store_name ?? "a lead"}`, body: "Marked interested by the agent.", url: `/leads/${row.lead_id}` });
+  }
+  return row;
+}
+
+// ---------------------------------------------------------------------------
+// Leads
+// ---------------------------------------------------------------------------
+
+export async function searchLeads(p: { q?: string; segment?: string; region?: string; stage?: string; email_status?: string; limit?: number; offset?: number }): Promise<Row[]> {
+  const limit = Math.min(Math.max(p.limit ?? 50, 1), 200);
+  let q = db().from("leads").select("id, store_name, contact_name, segment, region, country, city, email, email_status, phone_e164, whatsapp_ok, instagram_handle, website, stage, fit_score, do_not_contact, last_touch_at, last_reply_at, next_action_at, tags")
+    .order("updated_at", { ascending: false }).range(p.offset ?? 0, (p.offset ?? 0) + limit - 1);
+  if (p.segment) q = q.eq("segment", p.segment);
+  if (p.region) q = q.eq("region", p.region);
+  if (p.stage) q = q.eq("stage", p.stage);
+  if (p.email_status) q = q.eq("email_status", p.email_status);
+  if (p.q) {
+    const term = p.q.replace(/[%,()]/g, " ").trim();
+    if (term) q = q.or(`store_name.ilike.%${term}%,email.ilike.%${term}%,city.ilike.%${term}%,instagram_handle.ilike.%${term}%,contact_name.ilike.%${term}%`);
+  }
+  return await must<Row[]>(q);
+}
+
+export async function getLead(leadId: string, limit = 100): Promise<{ lead: Row; timeline: Row[]; deals: Row[]; enrollments: Row[] }> {
+  const lead = await maybe<Row>(db().from("leads").select("*").eq("id", uuid(leadId, "lead_id")).maybeSingle());
+  if (!lead) throw new HttpError(404, "Lead not found");
+  const timeline = await must<Row[]>(
+    db().from("messages").select("id, channel, direction, subject, body, status, classification, actor, step_no, scheduled_for, sent_at, received_at, error, is_manual")
+      .eq("lead_id", leadId).order("created_at", { ascending: false }).limit(limit),
+  );
+  const deals = await must<Row[]>(db().from("deals").select("*").eq("lead_id", leadId));
+  const enrollments = await must<Row[]>(db().from("enrollments").select("id, campaign_id, status, current_step, next_step_no, next_due_at, campaigns(name)").eq("lead_id", leadId));
+  return { lead, timeline: timeline.reverse(), deals, enrollments };
+}
+
+const LEAD_EDITABLE = ["store_name", "contact_name", "segment", "country", "city", "timezone", "phone_e164", "whatsapp_ok", "published_whatsapp", "instagram_handle", "website", "fit_score", "fit_reason", "custom_line", "stage", "notes", "tags", "next_action_at", "email"];
+
+export async function updateLead(leadId: string, patch: Row, actor: Actor): Promise<Row> {
+  const clean: Row = {};
+  for (const k of LEAD_EDITABLE) if (k in patch) clean[k] = patch[k];
+  if (actor === "owner" && "do_not_contact" in patch) clean.do_not_contact = !!patch.do_not_contact;
+  if (actor === "agent" && patch.do_not_contact === true) clean.do_not_contact = true; // the agent may stop contact, never restart it
+  if (!Object.keys(clean).length) throw new HttpError(400, `Nothing to update. Editable: ${LEAD_EDITABLE.join(", ")}`);
+  const row = await maybe<Row>(db().from("leads").update(clean).eq("id", uuid(leadId, "lead_id")).select("*").maybeSingle());
+  if (!row) throw new HttpError(404, "Lead not found");
+  await logEvent("lead_updated", actor, { fields: Object.keys(clean) }, leadId);
+  return row;
+}
+
+export async function bulkLeads(rows: unknown, actor: Actor, source: string | null) {
+  if (!Array.isArray(rows)) throw new HttpError(400, "leads must be an array");
+  if (rows.length > 500) throw new HttpError(400, "At most 500 leads per call");
+  return await importLeads(rows as Row[], actor, source);
+}
+
+// ---------------------------------------------------------------------------
+// Queues (manual DMs and WhatsApp) and logging touches
+// ---------------------------------------------------------------------------
+
+export async function queueItems(channel: "instagram" | "whatsapp", max = 200): Promise<{ paused_until: string | null; cap: number; sent_today: number; items: Row[] }> {
+  const settings = await getSettings();
+  const sentToday = await must<number>(db().rpc("sent_today", { p_channel: channel }));
+  const cap = channel === "instagram" ? settings.dm_daily_cap : Math.min(settings.wa_daily_cap, tierLimit(settings.whatsapp.messaging_limit));
+  const pausedUntil = channel === "instagram" && settings.dm_paused_until && new Date(String(settings.dm_paused_until)).getTime() > Date.now()
+    ? String(settings.dm_paused_until)
+    : null;
+  if (pausedUntil || settings.kill_switch || settings.channel_paused[channel]) {
+    return { paused_until: pausedUntil ?? (settings.kill_switch ? "kill switch" : "channel paused"), cap, sent_today: sentToday, items: [] };
+  }
+  const remaining = Math.max(0, cap - sentToday);
+  let q = db().from("messages")
+    .select("id, lead_id, body, step_no, campaign_id, scheduled_for, is_manual, wa_template, leads!inner(store_name, contact_name, city, country, region, instagram_handle, phone_e164, do_not_contact)")
+    .eq("channel", channel).eq("direction", "out").eq("status", "queued").lt("scheduled_for", istEndOfToday())
+    .eq("leads.do_not_contact", false).order("scheduled_for").limit(Math.min(remaining, max));
+  if (channel === "whatsapp") q = q.eq("is_manual", true);
+  const rows = remaining > 0 ? await must<Row[]>(q) : [];
+  const items = rows.map((r) => {
+    const lead = r.leads as Row;
+    const digits = String(lead.phone_e164 ?? "").replace(/\D/g, "");
+    return {
+      message_id: r.id,
+      lead_id: r.lead_id,
+      store: lead.store_name,
+      city: lead.city,
+      country: lead.country,
+      message: r.body,
+      step_no: r.step_no,
+      ...(channel === "instagram"
+        ? { instagram_handle: lead.instagram_handle, profile_url: `https://www.instagram.com/${lead.instagram_handle}/` }
+        : { phone: lead.phone_e164, wa_link: `https://wa.me/${digits}?text=${encodeURIComponent(String(r.body ?? ""))}` }),
+    };
+  });
+  return { paused_until: null, cap, sent_today: sentToday, items };
+}
+
+/** Log a DM or WhatsApp message that was sent by hand; it advances the sequence. */
+export async function logTouch(p: { lead_id?: string; message_id?: string; channel: string; body?: string; sent_at?: string; external_id?: string }, actor: Actor): Promise<Row> {
+  const channel = asChannel(p.channel);
+  if (channel === "email") throw new HttpError(400, "Emails are logged automatically; use this for instagram or whatsapp");
+  const sentAt = p.sent_at ? new Date(p.sent_at).toISOString() : new Date().toISOString();
+  let queued: Row | null = null;
+  if (p.message_id) {
+    queued = await maybe<Row>(db().from("messages").select("id, lead_id, status").eq("id", uuid(p.message_id, "message_id")).eq("channel", channel).maybeSingle());
+    if (!queued) throw new HttpError(404, "Queued message not found");
+  } else if (p.lead_id) {
+    queued = await maybe<Row>(db().from("messages").select("id, lead_id, status").eq("lead_id", uuid(p.lead_id, "lead_id")).eq("channel", channel)
+      .eq("direction", "out").eq("status", "queued").order("scheduled_for").limit(1).maybeSingle());
+  } else throw new HttpError(400, "Give lead_id or message_id");
+  const leadId = (queued?.lead_id as string) ?? p.lead_id!;
+  const lead = await maybe<{ do_not_contact: boolean }>(db().from("leads").select("do_not_contact").eq("id", leadId).maybeSingle());
+  if (!lead) throw new HttpError(404, "Lead not found");
+
+  if (queued && queued.status === "queued") {
+    if (channel === "whatsapp") await db().rpc("claim_manual_whatsapp", { p_message_id: queued.id });
+    const patch: Row = { status: "sent", sent_at: sentAt, actor, is_manual: true, error: null };
+    if (p.body?.trim()) patch.body = p.body.trim();
+    if (p.external_id) patch.external_id = p.external_id;
+    const row = await must<Row>(db().from("messages").update(patch).eq("id", queued.id as string).eq("status", "queued").select("id, lead_id, status, step_no").single());
+    await logEvent("touch_logged", actor, { channel, message_id: row.id, step_no: row.step_no }, leadId);
+    return row;
+  }
+  if (!p.body?.trim()) throw new HttpError(400, "body is required when nothing was queued for this lead");
+  const row = await must<Row>(db().from("messages").insert({
+    lead_id: leadId, channel, direction: "out", status: "sent", sent_at: sentAt, actor, body: p.body.trim(),
+    is_manual: true, external_id: p.external_id ?? null,
+  }).select("id, lead_id, status").single());
+  await logEvent("touch_logged", actor, { channel, message_id: row.id }, leadId);
+  return row;
+}
+
+export async function skipQueued(messageId: string, actor: Actor): Promise<Row> {
+  const row = await maybe<Row>(db().from("messages").update({ status: "cancelled", error: `Skipped by ${actor}` })
+    .eq("id", uuid(messageId, "message_id")).eq("status", "queued").select("id, lead_id").maybeSingle());
+  if (!row) throw new HttpError(404, "Queued message not found");
+  await logEvent("queue_item_skipped", actor, { message_id: messageId }, row.lead_id as string);
+  return row;
+}
+
+// ---------------------------------------------------------------------------
+// Drafts
+// ---------------------------------------------------------------------------
+
+export async function createDraft(p: { thread_id?: string; lead_id?: string; channel?: string; body: string; subject?: string }, actor: Actor): Promise<Row> {
+  if (!p.body?.trim()) throw new HttpError(400, "body is required");
+  let leadId = p.lead_id ? uuid(p.lead_id, "lead_id") : null;
+  let channel = p.channel ? asChannel(p.channel) : null;
+  let threadId: string | null = null;
+  if (p.thread_id) {
+    const t = await maybe<{ id: string; lead_id: string; channel: Channel }>(db().from("threads").select("id, lead_id, channel").eq("id", uuid(p.thread_id, "thread_id")).maybeSingle());
+    if (!t) throw new HttpError(404, "Thread not found");
+    threadId = t.id;
+    leadId = t.lead_id;
+    channel = channel ?? t.channel;
+  }
+  if (!leadId || !channel) throw new HttpError(400, "Give thread_id, or lead_id and channel");
+  if (!threadId) {
+    const t = await maybe<{ id: string }>(db().from("threads").select("id").eq("lead_id", leadId).eq("channel", channel).maybeSingle());
+    threadId = t?.id ?? null;
+  }
+  // One waiting draft per thread: a new one replaces the old.
+  if (threadId) await db().from("drafts").update({ status: "skipped", updated_at: new Date().toISOString() }).eq("thread_id", threadId).eq("status", "waiting");
+  const draft = await must<Row>(db().from("drafts").insert({
+    thread_id: threadId, lead_id: leadId, channel, subject: p.subject?.trim() || null, body: p.body.trim(),
+    created_by: actor === "owner" ? "owner" : "agent",
+  }).select("*").single());
+  const lead = await maybe<{ store_name: string }>(db().from("leads").select("store_name").eq("id", leadId).maybeSingle());
+  await logEvent("draft_created", actor, { draft_id: draft.id, channel }, leadId);
+  if (actor !== "owner") {
+    await notify({ type: "draft_ready", title: `Draft ready: ${lead?.store_name ?? "lead"}`, body: p.body.replace(/\s+/g, " ").slice(0, 120), url: `/inbox?thread=${threadId ?? ""}` });
+  }
+  return draft;
+}
+
+export async function agentSendDraft(draftId: string, approvedVia: string): Promise<Row> {
+  const settings = await getSettings();
+  if (settings.agent_send_mode === "app_only") {
+    throw new HttpError(403, "The owner approves every send in the app (Settings → Agent & Duet). Ask him to tap Approve & send.");
+  }
+  if (approvedVia !== "chat") throw new HttpError(400, "approved_via must be 'chat': send only after the owner approved this draft");
+  return await sendDraft(uuid(draftId, "draft_id"), "agent", "chat");
+}
+
+export async function skipDraft(draftId: string, actor: Actor): Promise<Row> {
+  const row = await maybe<Row>(db().from("drafts").update({ status: "skipped", updated_at: new Date().toISOString() })
+    .eq("id", uuid(draftId, "draft_id")).in("status", ["waiting", "approved", "failed"]).select("id, lead_id").maybeSingle());
+  if (!row) throw new HttpError(404, "Draft not found or already handled");
+  await logEvent("draft_skipped", actor, { draft_id: draftId }, row.lead_id as string);
+  return row;
+}
+
+// ---------------------------------------------------------------------------
+// Campaigns (agent creates drafts only; the owner launches)
+// ---------------------------------------------------------------------------
+
+export async function createCampaign(p: { name: string; segment_filter?: Row; sender_ids?: string[]; steps?: StepInput[]; notes?: string }, actor: Actor): Promise<Row> {
+  if (!p.name?.trim()) throw new HttpError(400, "name is required");
+  const steps = (p.steps?.length ? p.steps : DEFAULT_STEPS).map((s, i) => ({ ...s, step_no: s.step_no ?? i + 1 }));
+  const issues = steps.flatMap((s) => lintStep({
+    step_no: s.step_no, channel: s.channel, subject_template: s.subject_template ?? null, body_template: s.body_template ?? null,
+    is_followup_in_thread: !!s.is_followup_in_thread, wa_template_name: s.wa_template_name ?? null,
+  }));
+  const campaign = await must<Row>(db().from("campaigns").insert({
+    name: p.name.trim(), segment_filter: p.segment_filter ?? {}, sender_ids: p.sender_ids ?? [], status: "draft",
+    created_by: actor === "owner" ? "owner" : "agent", notes: p.notes ?? null,
+  }).select("*").single());
+  await must(db().from("sequence_steps").insert(steps.map((s) => ({
+    campaign_id: campaign.id, step_no: s.step_no, channel: s.channel, day_offset: s.day_offset ?? 0,
+    subject_template: s.subject_template ?? null, body_template: s.body_template ?? null,
+    wa_template_name: s.wa_template_name ?? null, wa_template_lang: s.wa_template_lang ?? "en",
+    wa_template_params: s.wa_template_params ?? [], is_followup_in_thread: !!s.is_followup_in_thread,
+  }))));
+  const matching = await must<number>(db().rpc("count_matching_leads", { p: p.segment_filter ?? {} }));
+  await logEvent("campaign_created", actor, { campaign_id: campaign.id, name: campaign.name, matching_leads: matching });
+  return { campaign, matching_leads: matching, issues, note: "Draft only. The owner launches it from the app." };
+}
+
+// ---------------------------------------------------------------------------
+// Pause / resume
+// ---------------------------------------------------------------------------
+
+export async function pause(p: { scope: string; id?: string; channel?: string; reason?: string; hours?: number }, actor: Actor): Promise<Row> {
+  const reason = `${actor === "agent" ? "[agent] " : ""}${p.reason?.trim() || "Paused"}`;
+  const settings = await getSettings();
+  switch (p.scope) {
+    case "sender":
+      await must(db().from("senders").update({ paused: true, pause_reason: reason }).eq("id", uuid(p.id, "id")));
+      break;
+    case "domain":
+      await must(db().from("domains").update({ paused: true, pause_reason: reason }).eq("id", uuid(p.id, "id")));
+      break;
+    case "channel": {
+      const ch = asChannel(p.channel);
+      await setSetting("channel_paused", { ...settings.channel_paused, [ch]: true });
+      await setSetting("channel_paused_by", { ...(settings.channel_paused_by as Row ?? {}), [ch]: actor });
+      break;
+    }
+    case "dm_queue": {
+      const hours = Math.min(Math.max(p.hours ?? 48, 1), 24 * 14);
+      await setSetting("dm_paused_until", new Date(Date.now() + hours * 3600_000).toISOString());
+      break;
+    }
+    case "all":
+      await setSetting("kill_switch", true);
+      await setSetting("kill_switch_by", actor);
+      break;
+    default:
+      throw new HttpError(400, "scope must be sender, domain, channel, dm_queue or all");
+  }
+  await logEvent("paused", actor, { scope: p.scope, id: p.id ?? null, channel: p.channel ?? null, reason });
+  if (actor === "agent") await notify({ type: "auto_pause", title: `Paused by the agent: ${p.scope}${p.channel ? ` (${p.channel})` : ""}`, body: reason, url: "/settings" });
+  return { ok: true, scope: p.scope };
+}
+
+export async function resume(p: { scope: string; id?: string; channel?: string }, actor: Actor): Promise<Row> {
+  const settings = await getSettings();
+  const agentOnly = (r: unknown) => actor === "owner" || String(r ?? "").startsWith("[agent]");
+  switch (p.scope) {
+    case "sender": {
+      const s = await maybe<{ pause_reason: string | null }>(db().from("senders").select("pause_reason").eq("id", uuid(p.id, "id")).maybeSingle());
+      if (!s) throw new HttpError(404, "Mailbox not found");
+      if (!agentOnly(s.pause_reason)) throw new HttpError(403, "Only the owner can resume a mailbox the system paused");
+      await must(db().from("senders").update({ paused: false }).eq("id", p.id!));
+      break;
+    }
+    case "domain": {
+      const d = await maybe<{ pause_reason: string | null }>(db().from("domains").select("pause_reason").eq("id", uuid(p.id, "id")).maybeSingle());
+      if (!d) throw new HttpError(404, "Domain not found");
+      if (!agentOnly(d.pause_reason)) throw new HttpError(403, "Only the owner can resume a domain the system paused");
+      await must(db().from("domains").update({ paused: false }).eq("id", p.id!));
+      break;
+    }
+    case "channel": {
+      const ch = asChannel(p.channel);
+      if (actor !== "owner" && (settings.channel_paused_by as Row | undefined)?.[ch] !== "agent") {
+        throw new HttpError(403, "Only the owner can resume this channel");
+      }
+      await setSetting("channel_paused", { ...settings.channel_paused, [ch]: false });
+      break;
+    }
+    case "dm_queue":
+      await setSetting("dm_paused_until", null);
+      break;
+    case "all":
+      if (actor !== "owner") throw new HttpError(403, "Only the owner can turn the kill switch off");
+      await setSetting("kill_switch", false);
+      break;
+    default:
+      throw new HttpError(400, "scope must be sender, domain, channel, dm_queue or all");
+  }
+  await logEvent("resumed", actor, { scope: p.scope, id: p.id ?? null, channel: p.channel ?? null });
+  return { ok: true, scope: p.scope };
+}
+
+// ---------------------------------------------------------------------------
+// Capacity and learning stats
+// ---------------------------------------------------------------------------
+
+export async function capacity(): Promise<Row> {
+  const settings = await getSettings();
+  const ctx = await must<Row>(db().rpc("email_dispatch_context"));
+  const senders = await must<Row[]>(db().from("sender_stats").select("id, email, domain, paused, domain_paused, cold_enabled, warmup_status, warmup_day, today_cap, sent_today, bounces_last100, sends_last100, token_status"));
+  const domains = await must<Row[]>(db().from("domains").select("id, domain, is_primary, daily_cap, paused, pause_reason, spf_ok, dkim_ok, dmarc_ok, mx_ok"));
+  const byDomain = domains.map((d) => ({
+    ...d,
+    sent_today: senders.filter((s) => s.domain === d.domain).reduce((n, s) => n + Number(s.sent_today ?? 0), 0),
+  }));
+  const wa = await must<number>(db().rpc("sent_today", { p_channel: "whatsapp" }));
+  const ig = await must<number>(db().rpc("sent_today", { p_channel: "instagram" }));
+  return {
+    email: { ...ctx, mailboxes: senders, domains: byDomain },
+    whatsapp: {
+      sent_today: wa, cap: Math.min(settings.wa_daily_cap, tierLimit(settings.whatsapp.messaging_limit)),
+      tier: settings.whatsapp.messaging_limit, quality: settings.whatsapp.quality_rating, mode: settings.whatsapp.send_mode,
+    },
+    instagram: { sent_today: ig, cap: settings.dm_daily_cap, paused_until: settings.dm_paused_until ?? null },
+    region_target: settings.region_split,
+    daily_touch_target: settings.daily_touch_target,
+  };
+}
+
+export async function stats(p: { group_by?: string; range?: string }): Promise<Row> {
+  const range = ["today", "7d", "30d", "all"].includes(p.range ?? "") ? p.range! : "30d";
+  const s = await must<Row>(db().rpc("dashboard_stats", { p_range: range }));
+  switch (p.group_by) {
+    case "segment": return { range, segments: s.segments };
+    case "subject": return { range, subjects: s.subjects };
+    case "region": return { range, regions: s.regions, target: s.region_target };
+    case "channel": return { range, channels: s.channels };
+    case "step": {
+      const campaigns = await must<{ id: string; name: string }[]>(db().from("campaigns").select("id, name").in("status", ["running", "paused", "done"]));
+      const out = [];
+      for (const c of campaigns) out.push({ campaign: c.name, steps: await must<Row[]>(db().rpc("campaign_step_stats", { p_campaign_id: c.id })) });
+      return { range: "all", steps: out };
+    }
+    default:
+      return { range, cards: s.cards, funnel: s.funnel, channels: s.channels, segments: s.segments, subjects: s.subjects, regions: s.regions };
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Stores (research list)
+// ---------------------------------------------------------------------------
+
+const STORE_FIELDS_OWNER_ONLY = ["legit_override", "do_not_contact"];
+const STORE_COMPUTED = ["legit_score", "legit_status", "ready_email", "ready_whatsapp", "ready_dm", "research_status", "completed_at", "rejected_at", "pushed_to_leads", "pushed_at", "lead_id", "email_status", "email_checked_at", "website_domain", "id", "created_at", "updated_at"];
+
+export async function listStores(p: { status?: string; legit?: string; ready?: string; region?: string; q?: string; batch_date?: string; not_pushed?: boolean; limit?: number; offset?: number }): Promise<Row[]> {
+  const limit = Math.min(Math.max(p.limit ?? 50, 1), 500);
+  let q = db().from("stores").select("*").order("gathered_at", { ascending: false }).range(p.offset ?? 0, (p.offset ?? 0) + limit - 1);
+  if (p.status) q = q.eq("research_status", p.status);
+  if (p.legit) q = q.eq("legit_status", p.legit);
+  if (p.region) q = q.eq("region", p.region);
+  if (p.batch_date) q = q.eq("batch_date", p.batch_date);
+  if (p.not_pushed) q = q.eq("pushed_to_leads", false);
+  if (p.ready === "email") q = q.eq("ready_email", true);
+  if (p.ready === "whatsapp") q = q.eq("ready_whatsapp", true);
+  if (p.ready === "dm") q = q.eq("ready_dm", true);
+  if (p.q) {
+    const term = p.q.replace(/[%,()]/g, " ").trim();
+    if (term) q = q.or(`name.ilike.%${term}%,city.ilike.%${term}%,website.ilike.%${term}%,instagram_handle.ilike.%${term}%`);
+  }
+  return await must<Row[]>(q);
+}
+
+export async function bulkStores(rows: unknown, actor: Actor) {
+  if (!Array.isArray(rows)) throw new HttpError(400, "stores must be an array");
+  if (rows.length > 500) throw new HttpError(400, "At most 500 stores per call");
+  return await importStores(rows as Row[], actor, actor === "owner" ? "owner" : "agent");
+}
+
+export async function patchStore(storeId: string, patch: Row, actor: Actor): Promise<Row> {
+  const existing = await maybe<Row>(db().from("stores").select("*").eq("id", uuid(storeId, "store_id")).maybeSingle());
+  if (!existing) throw new HttpError(404, "Store not found");
+  const normalized = normalizeStore({ name: existing.name, region: existing.region, country: existing.country, ...patch }, actor === "owner" ? "owner" : "agent");
+  if (typeof normalized === "string") throw new HttpError(400, normalized);
+  const clean: Row = {};
+  for (const [k, v] of Object.entries(normalized)) {
+    if (STORE_COMPUTED.includes(k) || k === "gathered_by") continue;
+    if (k in patch || (k === "phone_type" && "phone_e164" in patch) || (k === "timezone" && ("country" in patch || "city" in patch))) clean[k] = v;
+  }
+  if ("legit_checks" in patch && clean.legit_checks) clean.legit_checks = { ...(existing.legit_checks as Row ?? {}), ...(clean.legit_checks as Row) };
+  for (const k of STORE_FIELDS_OWNER_ONLY) {
+    if (!(k in patch)) continue;
+    if (actor !== "owner" && !(k === "do_not_contact" && patch[k] === true)) {
+      throw new HttpError(403, k === "legit_override" ? "Only the owner can approve or reject a suspicious store" : "Only the owner can clear do-not-contact");
+    }
+    clean[k] = patch[k];
+  }
+  if ("research_status" in patch && patch.research_status === "in_progress") clean.research_status = "in_progress";
+  if (!Object.keys(clean).length) throw new HttpError(400, "Nothing to update");
+  const row = await must<Row>(db().from("stores").update(clean).eq("id", storeId).select("*").single());
+  await logEvent("store_updated", actor, { store_id: storeId, fields: Object.keys(clean) });
+  return row;
+}
+
+export async function storesTodo(limit = 50): Promise<Row[]> {
+  return await must<Row[]>(db().rpc("stores_todo", { p_limit: Math.min(Math.max(limit, 1), 200) }));
+}
+
+export async function researchSummary(): Promise<Row> {
+  return await must<Row>(db().rpc("research_summary"));
+}
+
+export async function checkStoreDuplicates(rows: unknown): Promise<Row[]> {
+  if (!Array.isArray(rows)) throw new HttpError(400, "stores must be an array");
+  if (rows.length > 500) throw new HttpError(400, "At most 500 per call");
+  const normalized = (rows as Row[]).map((r) => normalizeStore(r, "agent")).map((n) => (typeof n === "string" ? {} : n));
+  const matches = await must<{ idx: number; store_id: string; matched_on: string }[]>(db().rpc("find_store_matches", { p: normalized }));
+  return (rows as Row[]).map((_r, i) => ({
+    index: i,
+    duplicate: matches.some((m) => m.idx === i),
+    matches: matches.filter((m) => m.idx === i).map((m) => ({ store_id: m.store_id, matched_on: m.matched_on })),
+  }));
+}
+
+export async function pushStores(storeIds: unknown, campaignId: string | null, actor: Actor): Promise<Row> {
+  if (!Array.isArray(storeIds) || !storeIds.length) throw new HttpError(400, "store_ids must be a non-empty array");
+  if (storeIds.length > 500) throw new HttpError(400, "At most 500 stores per call");
+  const settings = await getSettings();
+  if (campaignId) {
+    const c = await maybe<{ status: string }>(db().from("campaigns").select("status").eq("id", uuid(campaignId, "campaign_id")).maybeSingle());
+    if (!c) throw new HttpError(404, "Campaign not found");
+    if (actor === "agent" && c.status === "running" && !settings.agent_can_enroll_running) {
+      throw new HttpError(403, "Adding leads to a running campaign needs the owner (or turn on 'Let the agent add leads to running campaigns' in Settings)");
+    }
+  }
+  const ids = storeIds.map((x) => uuid(x, "store_id"));
+  const result = await must<Row>(db().rpc("push_stores_to_leads", { p_store_ids: ids, p_campaign_id: campaignId }));
+  await logEvent("stores_pushed", actor, { count: ids.length, campaign_id: campaignId, result });
+  return result;
+}

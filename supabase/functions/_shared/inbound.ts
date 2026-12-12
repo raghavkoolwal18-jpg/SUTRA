@@ -1,0 +1,227 @@
+// Everything that comes in: email replies and bounces, WhatsApp and Instagram messages.
+import { db, maybe, must } from "./db.ts";
+import { type Classification, classifyReply, draftReply, type ThreadLine } from "./ai.ts";
+import { logEvent } from "./events.ts";
+import { checkSenderBounces, pauseSender } from "./health.ts";
+import { type InboundMail, listInbox, MailAuthError } from "./mail/index.ts";
+import { isAutoReply, parseBounce, stripQuoted } from "./mail/parse.ts";
+import { notify } from "./notify.ts";
+import { getSecret } from "./secrets.ts";
+import { getSettings } from "./settings.ts";
+import type { Lead, Sender } from "./types.ts";
+
+export interface InboundInput {
+  leadId: string;
+  channel: "email" | "whatsapp" | "instagram";
+  body: string;
+  subject?: string | null;
+  externalId?: string | null;
+  threadKey?: string | null;
+  rfcMessageId?: string | null;
+  inReplyTo?: string | null;
+  fromAddress?: string | null;
+  senderId?: string | null;
+  receivedAt?: string | null;
+  isAuto?: boolean;
+  classification?: Classification | null;
+}
+
+const CLASS_LABEL: Record<string, string> = {
+  interested: "Interested", question: "Question", not_now: "Not now", wrong_person: "Wrong person",
+  unsubscribe: "Unsubscribe", auto_reply: "Auto-reply", other: "Reply",
+};
+
+/** Plain "no" / "stop" / "unsubscribe" replies, as the footer invites. */
+export function quickClassify(text: string, subject = ""): Classification | null {
+  const first = text.trim().split(/\n/)[0]?.trim().toLowerCase().replace(/[.!]+$/, "") ?? "";
+  if (/^(no|stop|unsubscribe|remove me|not interested|no thanks|no thank you|please stop)$/.test(first)) return "unsubscribe";
+  if (/^\s*unsubscribe\s*$/i.test(subject)) return "unsubscribe";
+  return null;
+}
+
+export async function history(leadId: string): Promise<ThreadLine[]> {
+  const rows = await must<{ direction: "in" | "out"; channel: string; body: string | null; sent_at: string | null; received_at: string | null }[]>(
+    db().from("messages").select("direction, channel, body, sent_at, received_at").eq("lead_id", leadId)
+      .in("status", ["sent", "delivered", "read", "received"]).order("created_at", { ascending: false }).limit(12),
+  );
+  return rows.reverse().map((r) => ({ direction: r.direction, channel: r.channel, body: r.body, at: r.received_at ?? r.sent_at }));
+}
+
+/** Store an inbound message, classify it, draft a reply and notify. Returns null for duplicates. */
+export async function recordInbound(input: InboundInput): Promise<{ message_id: string; classification: string | null } | null> {
+  const settings = await getSettings();
+  let classification: Classification | null = input.classification ?? (input.isAuto ? "auto_reply" : quickClassify(input.body, input.subject ?? ""));
+  const { data, error } = await db().from("messages").insert({
+    lead_id: input.leadId,
+    channel: input.channel,
+    direction: "in",
+    status: "received",
+    subject: input.subject ?? null,
+    body: input.body,
+    external_id: input.externalId ?? null,
+    thread_key: input.threadKey ?? null,
+    rfc_message_id: input.rfcMessageId ?? null,
+    in_reply_to: input.inReplyTo ?? null,
+    from_address: input.fromAddress ?? null,
+    sender_id: input.senderId ?? null,
+    received_at: input.receivedAt ?? new Date().toISOString(),
+    classification,
+    actor: "system",
+  }).select("id, thread_id").single();
+  if (error) {
+    if (error.code === "23505") return null; // already stored
+    throw new Error(error.message);
+  }
+  const lead = await must<Lead>(db().from("leads").select("*").eq("id", input.leadId).single());
+  await logEvent("message_received", "system", { channel: input.channel, message_id: data.id, classification }, lead.id);
+
+  const hasAi = !!(await getSecret("anthropic_api_key"));
+  const lines = hasAi ? await history(lead.id) : [];
+  if (!classification && hasAi && settings.ai.auto_classify) {
+    try {
+      const out = await classifyReply(lead, lines.slice(0, -1), input.body);
+      if (out) {
+        classification = out.classification;
+        await db().from("messages").update({ classification }).eq("id", data.id);
+      }
+    } catch (e) {
+      console.error("classify failed", e);
+    }
+  }
+
+  if (classification === "auto_reply") return { message_id: data.id, classification };
+
+  const flag = lead.country ? ` · ${lead.country}` : "";
+  await notify({
+    type: classification === "interested" ? "interested" : "new_reply",
+    title: `${classification === "interested" ? "🔥 Interested: " : ""}${lead.store_name}${flag}`,
+    body: `${input.channel === "email" ? "Email" : input.channel === "whatsapp" ? "WhatsApp" : "Instagram"} · ${CLASS_LABEL[classification ?? "other"] ?? "Reply"}: ${input.body.replace(/\s+/g, " ").slice(0, 120)}`,
+    url: `/inbox?thread=${data.thread_id ?? ""}`,
+    tag: `thread-${data.thread_id ?? data.id}`,
+  });
+
+  if (hasAi && settings.ai.auto_draft && classification !== "unsubscribe") {
+    try {
+      const draft = await draftReply(lead, lines, input.channel);
+      if (draft) {
+        await db().from("drafts").insert({
+          thread_id: data.thread_id, lead_id: lead.id, channel: input.channel,
+          subject: draft.subject || null, body: draft.body, created_by: "ai",
+        });
+      }
+    } catch (e) {
+      console.error("draft failed", e);
+    }
+  }
+  return { message_id: data.id, classification };
+}
+
+// ---------------------------------------------------------------------------
+// Email polling
+// ---------------------------------------------------------------------------
+
+async function matchLead(mail: InboundMail): Promise<Lead | null> {
+  if (mail.threadKey) {
+    const t = await maybe<{ lead_id: string }>(
+      db().from("threads").select("lead_id").eq("channel", "email").eq("thread_key", mail.threadKey).limit(1).maybeSingle(),
+    );
+    if (t) return await maybe<Lead>(db().from("leads").select("*").eq("id", t.lead_id).maybeSingle());
+  }
+  const refs = `${mail.inReplyTo ?? ""} ${mail.references ?? ""}`.match(/<[^>]+>/g) ?? [];
+  if (refs.length) {
+    const m = await maybe<{ lead_id: string }>(
+      db().from("messages").select("lead_id").eq("channel", "email").in("rfc_message_id", refs.slice(-10)).limit(1).maybeSingle(),
+    );
+    if (m) return await maybe<Lead>(db().from("leads").select("*").eq("id", m.lead_id).maybeSingle());
+  }
+  if (mail.fromEmail) {
+    const byEmail = await maybe<Lead>(db().from("leads").select("*").eq("email", mail.fromEmail.toLowerCase()).limit(1).maybeSingle());
+    if (byEmail) return byEmail;
+    const domain = mail.fromEmail.split("@")[1]?.toLowerCase();
+    const freemail = await must<boolean>(db().rpc("is_freemail", { p_domain: domain ?? "" }));
+    if (domain && !freemail) {
+      const byDomain = await must<Lead[]>(db().from("leads").select("*").or(`email_domain.eq.${domain},website_domain.eq.${domain}`).limit(2));
+      if (byDomain.length === 1) return byDomain[0];
+    }
+  }
+  return null;
+}
+
+async function handleBounce(sender: Sender, mail: InboundMail): Promise<boolean> {
+  const bounce = parseBounce(mail);
+  if (!bounce) return false;
+  for (const rcpt of bounce.recipients.length ? bounce.recipients : []) {
+    const orig = await maybe<{ id: string; lead_id: string }>(
+      db().from("messages").select("id, lead_id").eq("channel", "email").eq("direction", "out").eq("sender_id", sender.id)
+        .ilike("to_address", rcpt).in("status", ["sent", "delivered"]).order("sent_at", { ascending: false }).limit(1).maybeSingle(),
+    );
+    if (!orig) continue;
+    await db().from("messages").update({ status: "bounced", error: `${bounce.kind} bounce ${bounce.statusCode ?? ""} ${bounce.reason}`.trim().slice(0, 500) }).eq("id", orig.id);
+    if (bounce.kind === "hard") await db().rpc("set_email_status", { p_kind: "lead", p_id: orig.lead_id, p_status: "invalid" });
+    await logEvent("email_bounced", "system", { sender: sender.email, recipient: rcpt, kind: bounce.kind, code: bounce.statusCode }, orig.lead_id);
+  }
+  if (bounce.kind === "block" || /^5\.7\./.test(bounce.statusCode ?? "")) {
+    await pauseSender(sender.id, `Blocked by the receiving server (${bounce.statusCode ?? "5.7.x"}): ${bounce.reason.slice(0, 160)}`);
+  } else {
+    await checkSenderBounces(sender.id);
+  }
+  return true;
+}
+
+export async function pollInboxes(): Promise<{ mailboxes: number; received: number; bounces: number; errors: string[] }> {
+  const settings = await getSettings();
+  const senders = await must<Sender[]>(db().from("senders").select("*").eq("token_status", "ok"));
+  const own = new Set(senders.map((s) => s.email.toLowerCase()));
+  const warmup = ((settings.warmup_filter as string[] | undefined) ?? []).map((x) => x.toLowerCase()).filter(Boolean);
+  const out = { mailboxes: 0, received: 0, bounces: 0, errors: [] as string[] };
+
+  for (const sender of senders) {
+    const since = sender.last_polled_at ? new Date(sender.last_polled_at).getTime() - 10 * 60_000 : Date.now() - 24 * 3600_000;
+    const startedAt = new Date().toISOString();
+    try {
+      const mails = await listInbox(sender, since);
+      out.mailboxes++;
+      for (const mail of mails) {
+        if (own.has(mail.fromEmail)) continue; // our own mailboxes (warm-up between them, tests)
+        const hay = `${mail.subject}\n${mail.text}`.toLowerCase();
+        if (warmup.some((w) => hay.includes(w))) continue; // warm-up network emails
+        if (await handleBounce(sender, mail)) {
+          out.bounces++;
+          continue;
+        }
+        let lead = await matchLead(mail);
+        if (!lead && settings.email_capture_unknown && mail.fromEmail) {
+          const created = await maybe<Lead>(db().from("leads").insert({
+            store_name: mail.fromName || mail.fromEmail, email: mail.fromEmail, source: "inbound_email", tags: ["inbound"],
+          }).select("*").single());
+          lead = created;
+        }
+        if (!lead) continue;
+        const rec = await recordInbound({
+          leadId: lead.id,
+          channel: "email",
+          body: stripQuoted(mail.text) || mail.text.slice(0, 4000),
+          subject: mail.subject,
+          externalId: mail.externalId,
+          threadKey: mail.threadKey,
+          rfcMessageId: mail.rfcMessageId,
+          inReplyTo: mail.inReplyTo,
+          fromAddress: mail.fromEmail,
+          senderId: sender.id,
+          receivedAt: mail.receivedAt,
+          isAuto: isAutoReply(mail),
+        });
+        if (rec) out.received++;
+      }
+      await db().from("senders").update({ last_polled_at: startedAt }).eq("id", sender.id);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      out.errors.push(`${sender.email}: ${msg}`);
+      if (e instanceof MailAuthError) {
+        await db().from("senders").update({ token_status: "error", token_error: msg }).eq("id", sender.id);
+        await notify({ type: "auto_pause", title: `Mailbox disconnected: ${sender.email}`, body: "Reconnect it in Settings → Mailboxes.", url: "/settings#senders" });
+      }
+    }
+  }
+  return out;
+}
