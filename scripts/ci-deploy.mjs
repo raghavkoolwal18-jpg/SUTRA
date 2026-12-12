@@ -230,6 +230,12 @@ async function main() {
 
   const applied = await migrate(ref);
   console.log(`Database: ${applied} change(s) applied`);
+  // The app and the functions need these; new Supabase projects don't grant them by themselves.
+  const rights = await sql(ref, `select has_table_privilege('authenticated', 'public.settings', 'select,insert,update') as owner_ok,
+  has_table_privilege('service_role', 'public.settings', 'select,insert,update') as server_ok,
+  has_table_privilege('authenticated', 'public.app_secrets', 'select') as secrets_exposed`);
+  const r = rights?.[0] ?? {};
+  if (!r.owner_ok || !r.server_ok || r.secrets_exposed) fail(`Database access rights are wrong: ${JSON.stringify(r)}`);
 
   const keys = await apiKeys(ref);
   const added = await setSecrets(ref, keys);
