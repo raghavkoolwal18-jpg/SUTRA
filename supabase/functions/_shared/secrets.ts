@@ -3,7 +3,7 @@ import { decryptText, encryptText } from "./crypto.ts";
 
 // Every secret the app knows about. Values are AES-GCM encrypted in app_secrets
 // (service-role only). An Edge Function environment variable with the upper-case
-// name, if set, is used when no value is stored (e.g. ANTHROPIC_API_KEY).
+// name, if set, is used when no value is stored (e.g. GEMINI_API_KEY).
 export const SECRET_NAMES = [
   "google_client_secret",
   "microsoft_client_secret",
@@ -15,7 +15,8 @@ export const SECRET_NAMES = [
   "ig_verify_token",
   "telegram_bot_token",
   "millionverifier_api_key",
-  "anthropic_api_key",
+  "gemini_api_key",
+  "groq_api_key",
   "google_service_account_json",
   "vapid_private_key",
   "cron_secret",
@@ -37,7 +38,8 @@ export const OWNER_EDITABLE: SecretName[] = [
   "ig_verify_token",
   "telegram_bot_token",
   "millionverifier_api_key",
-  "anthropic_api_key",
+  "gemini_api_key",
+  "groq_api_key",
   "google_service_account_json",
 ];
 

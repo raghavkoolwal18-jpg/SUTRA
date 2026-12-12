@@ -14,6 +14,7 @@ export interface OperatorInfo {
   backup_key_saved: boolean;
   backup_error: string | null;
   backup_retry_at: string | null;
+  backup_providers?: { id: string; label: string; saved: boolean; resting_until: string | null; error: string | null; model: string | null }[];
   replies_without_draft: number;
   overdue_replies: number;
   offline_after_minutes: number;
@@ -34,7 +35,7 @@ export function operatorSummary(op: OperatorInfo): { icon: ReactNode; title: str
   if (op.active === "backup") {
     return {
       icon: <LifeBuoy className="size-5" />,
-      title: "Backup AI is handling replies",
+      title: "Free backup AI is handling replies",
       sub: `${op.mode === "backup" ? "You chose the backup AI." : op.reason} Its drafts wait for your OK.${waiting}`,
       tone: "gold",
       badge: "Backup AI",
@@ -67,8 +68,8 @@ export function OperatorStatus({ op, className, right }: { op: OperatorInfo; cla
         <p className="mt-0.5 text-xs leading-relaxed text-ink/75">{s.sub}</p>
         {op.backup_error && (
           <p className="mt-1.5 text-xs leading-relaxed text-bad">
-            Backup AI problem: {op.backup_error}
-            {op.backup_retry_at ? ` It tries again at ${dateTime(op.backup_retry_at)}, or as soon as you save a new key.` : ""}
+            Free backup AI is resting: {op.backup_error}
+            {op.backup_retry_at ? ` It starts again at ${dateTime(op.backup_retry_at)}, or as soon as you save a new key.` : ""}
           </p>
         )}
       </div>

@@ -240,7 +240,7 @@ check("their reply stopped the sequence for that lead", enr.data?.status === "re
 
 // Owner path: AI draft needs a key; manual reply works
 const gen = await app("generate_draft", { thread_id: threadId });
-check("AI draft without an Anthropic key explains itself", gen.status === 409, gen.body);
+check("AI draft without a free key explains itself", gen.status === 409 && /Gemini/.test(JSON.stringify(gen.body)), gen.body);
 
 // ---------------------------------------------------------------------------
 section("Unsubscribe and kill switch");
@@ -335,7 +335,7 @@ const twoH = new Date(Date.now() - 2 * 3600_000).toISOString();
 await sb.from("events").update({ created_at: threeH }).eq("type", "agent_call");
 await sb.from("threads").update({ last_inbound_at: twoH }).eq("needs_action", true);
 const w1 = await app("operator_check");
-check("Duet quiet + replies waiting → failover; no API key → replies wait for the owner", w1.status === 200 && w1.body.failover === true && w1.body.active === "manual", w1.body);
+check("Duet quiet + replies waiting → failover; no free key → replies wait for the owner", w1.status === 200 && w1.body.failover === true && w1.body.active === "manual", w1.body);
 check("without AI, replies are sorted by keywords", (w1.body.work?.keyword_sorted ?? 0) >= 2, w1.body.work);
 const waSorted = await sb.from("messages").select("classification").eq("external_id", "wamid.TEST1").single();
 check("'please share the catalogue' → interested", waSorted.data?.classification === "interested", waSorted.data);
@@ -344,17 +344,19 @@ check("the switch is logged", sw1.data?.[0]?.payload?.to === "manual", sw1.data)
 const told = await sb.from("events").select("payload").eq("type", "notification").order("created_at", { ascending: false }).limit(5);
 check("the owner is told Duet is offline", (told.data ?? []).some((e: any) => e.payload?.type === "operator"), told.data);
 
-await app("set_secret", { name: "anthropic_api_key", value: "mock-ok" });
+await app("set_secret", { name: "gemini_api_key", value: "mock-ok" });
 const w2 = await app("operator_check");
-check("with an API key the backup AI takes over", w2.body.active === "backup", w2.body);
+check("with a free Gemini key the backup AI takes over", w2.body.active === "backup", w2.body);
 check("the backup drafts the waiting replies", (w2.body.work?.drafted ?? 0) >= 2, w2.body.work);
-const aiWaiting = await sb.from("drafts").select("id, thread_id").eq("created_by", "ai").eq("status", "waiting");
-check("backup drafts wait for the owner's OK", (aiWaiting.data ?? []).length >= 2, aiWaiting.data);
+const aiWaiting = await sb.from("drafts").select("id, thread_id, body").eq("created_by", "ai").eq("status", "waiting");
+check("backup drafts wait for the owner's OK (written by Gemini)", (aiWaiting.data ?? []).length >= 2 && (aiWaiting.data ?? []).every((d: any) => d.body.includes("[gemini]")), aiWaiting.data);
+const aiState1 = await sb.from("settings").select("value").eq("key", "ai_state").single();
+check("the first free model that answers is remembered", aiState1.data?.value?.models?.gemini?.model === "gemini-flash-latest", aiState1.data);
 const w3 = await app("operator_check");
 check("each reply is drafted once", (w3.body.work?.drafted ?? 0) === 0, w3.body.work);
 
-// Credits run out while the backup is in charge.
-await app("set_secret", { name: "anthropic_api_key", value: "mock-no-credit" });
+// The free Gemini key reaches its daily limit while the backup is in charge (no second key yet).
+await app("set_secret", { name: "gemini_api_key", value: "mock-quota" });
 const waBody2 = JSON.stringify({ object: "whatsapp_business_account", entry: [{ changes: [{ field: "messages", value: {
   messaging_product: "whatsapp", metadata: { phone_number_id: "1" },
   contacts: [{ wa_id: waLead.data!.phone_e164!.slice(1), profile: { name: "Store" } }],
@@ -364,20 +366,43 @@ const wsig2 = [...new Uint8Array(await crypto.subtle.sign("HMAC", wkey, enc.enco
 const wa2 = await fetch(`${FN}/whatsapp-webhook`, { method: "POST", headers: { "X-Hub-Signature-256": `sha256=${wsig2}`, "Content-Type": "application/json" }, body: waBody2 });
 await wa2.body?.cancel();
 const st3 = await app("status");
-check("out of credits → the backup stops and replies wait for the owner", st3.body?.operator?.active === "manual" && /credits/i.test(st3.body?.operator?.backup_error ?? ""), st3.body?.operator);
+check("daily limit reached → the backup rests and replies wait for the owner", st3.body?.operator?.active === "manual" && /today's limit/i.test(st3.body?.operator?.backup_error ?? "") && !!st3.body?.operator?.backup_retry_at, st3.body?.operator);
+const restUntil = Date.parse(st3.body?.operator?.backup_retry_at ?? "");
+check("it rests until the free limit resets (midnight US Pacific, within a day)", restUntil > Date.now() && restUntil <= Date.now() + 24 * 3600_000 + 300_000, st3.body?.operator?.backup_retry_at);
 const moq = await sb.from("messages").select("classification, thread_id").eq("external_id", "wamid.TEST2").single();
 check("that reply is still sorted (keywords)", moq.data?.classification === "question", moq.data);
-const genNoCredit = await app("generate_draft", { thread_id: moq.data!.thread_id });
-check("the AI draft button explains the credit problem", genNoCredit.status === 402 && /credits/i.test(JSON.stringify(genNoCredit.body)), genNoCredit);
+const genResting = await app("generate_draft", { thread_id: moq.data!.thread_id });
+check("the AI draft button explains the daily limit", genResting.status === 429 && /today's limit/i.test(JSON.stringify(genResting.body)), genResting);
 const errEvents = await sb.from("events").select("id").eq("type", "backup_ai_error");
-check("the credit problem alerts the owner once", (errEvents.data ?? []).length === 1, errEvents.data);
+check("the daily limit alerts the owner once", (errEvents.data ?? []).length === 1, errEvents.data);
+
+// A free Groq key takes over while Gemini rests.
+await app("set_secret", { name: "groq_api_key", value: "mock-ok" });
+const st4 = await app("status");
+check("with a Groq key saved, the backup works again", st4.body?.operator?.active === "backup" && !st4.body?.operator?.backup_error, st4.body?.operator);
+const genGroq = await app("generate_draft", { thread_id: moq.data!.thread_id });
+check("Groq writes the draft while Gemini rests", genGroq.status === 200 && String(genGroq.body?.body ?? "").includes("[groq]"), genGroq);
+const gemProv = (st4.body?.operator?.backup_providers ?? []).find((p: any) => p.id === "gemini");
+check("Settings shows Gemini resting", !!gemProv?.resting_until && gemProv?.saved === true, st4.body?.operator?.backup_providers);
+
+// Saving a new Gemini key gives it a fresh try; when the usual models are gone it finds a new one.
+await app("set_secret", { name: "gemini_api_key", value: "mock-new-models" });
+const genNew = await app("generate_draft", { thread_id: moq.data!.thread_id });
+const aiState2 = await sb.from("settings").select("value").eq("key", "ai_state").single();
+check("a new key is tried at once and a new free model is found", genNew.status === 200 && String(genNew.body?.body ?? "").includes("[gemini]") && aiState2.data?.value?.models?.gemini?.model === "gemini-9-flash" && !aiState2.data?.value?.rest?.gemini, { gen: genNew.status, state: aiState2.data?.value });
+
+// A rejected key (and no second key) is explained.
+await app("set_secret", { name: "groq_api_key", value: "" });
+await app("set_secret", { name: "gemini_api_key", value: "mock-bad-key" });
+const genBad = await app("generate_draft", { thread_id: moq.data!.thread_id });
+check("a rejected key is explained", genBad.status === 429 && /rejected the key/i.test(JSON.stringify(genBad.body)), genBad);
 
 // Duet comes back.
 const back = await tool("get_summary");
 check("Duet uses the connector again → it takes back over", !back.isError && back.data.operator?.active === "duet", back.data?.operator ?? back.text);
 const sw2 = await sb.from("events").select("payload").eq("type", "operator_switched").order("created_at", { ascending: false }).limit(1);
 check("the switch back is logged", sw2.data?.[0]?.payload?.to === "duet", sw2.data);
-await app("set_secret", { name: "anthropic_api_key", value: "mock-ok" });
+await app("set_secret", { name: "gemini_api_key", value: "mock-ok" });
 const aiMid = await sb.from("drafts").select("id", { count: "exact", head: true }).eq("created_by", "ai");
 const igBody2 = JSON.stringify({ object: "instagram", entry: [{ id: "17841400000000000", time: Date.now(), messaging: [{
   sender: { id: "IGSID-123" }, recipient: { id: "17841400000000000" }, timestamp: Date.now(), message: { mid: "ig-mid-2", text: "Please send the price list" },

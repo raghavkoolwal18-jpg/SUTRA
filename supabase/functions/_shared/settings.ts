@@ -31,7 +31,8 @@ export interface Settings {
     graph_version: string;
   };
   instagram: { ig_user_id: string; username: string; graph_version: string };
-  ai: { model: string; auto_classify: boolean; auto_draft: boolean; brand_brief: string };
+  /** The free backup AI. A blank model name means "pick a free model automatically". */
+  ai: { gemini_model: string; groq_model: string; auto_classify: boolean; auto_draft: boolean; brand_brief: string };
   google_oauth: { client_id: string };
   microsoft_oauth: { client_id: string; tenant: string };
   email_capture_unknown: boolean;
@@ -41,16 +42,20 @@ export interface Settings {
   agent_can_enroll_running: boolean;
   dm_paused_until: string | null;
   warmup_filter: string[];
-  /** Who handles replies: Claude Duet, the backup AI (Anthropic API key) or the owner alone. */
+  /** Who handles replies: Claude Duet, the free backup AI (Gemini or Groq keys) or the owner alone. */
   operator: { mode: "auto" | "duet" | "backup" | "manual"; offline_after_minutes: number; reply_wait_minutes: number };
   /** Written by the server only. */
   operator_state: {
     failover: boolean;
     since: string | null;
     reason: string;
-    backup_error: string | null;
-    backup_error_at: string | null;
     last_active: "duet" | "backup" | "manual" | null;
+  };
+  /** Written by the server only: free keys resting after a daily limit or an error, and the model that worked last. */
+  ai_state: {
+    rest: Partial<Record<"gemini" | "groq", { until: string; error: string }>>;
+    models: Partial<Record<"gemini" | "groq", { model: string; at: string }>>;
+    down_notified: boolean;
   };
   reply_templates: { id: string; label: string; body: string }[];
   channel_paused_by?: Record<string, string>;
@@ -101,7 +106,7 @@ export const DEFAULT_SETTINGS: Settings = {
     graph_version: "v21.0",
   },
   instagram: { ig_user_id: "", username: "sutra.jewelry", graph_version: "v21.0" },
-  ai: { model: "claude-sonnet-5-5", auto_classify: true, auto_draft: true, brand_brief: "" },
+  ai: { gemini_model: "", groq_model: "", auto_classify: true, auto_draft: true, brand_brief: "" },
   google_oauth: { client_id: "" },
   microsoft_oauth: { client_id: "", tenant: "common" },
   email_capture_unknown: false,
@@ -112,7 +117,8 @@ export const DEFAULT_SETTINGS: Settings = {
   dm_paused_until: null,
   warmup_filter: [],
   operator: { mode: "auto", offline_after_minutes: 120, reply_wait_minutes: 60 },
-  operator_state: { failover: false, since: null, reason: "", backup_error: null, backup_error_at: null, last_active: null },
+  operator_state: { failover: false, since: null, reason: "", last_active: null },
+  ai_state: { rest: {}, models: {}, down_notified: false },
   reply_templates: [],
 };
 

@@ -16,7 +16,8 @@ import { sendEmail } from "../_shared/mail/index.ts";
 import { oauthRedirectUri, oauthStartUrl } from "../_shared/mail/oauth.ts";
 import { buildContext, lintStep, render, withFooter } from "../_shared/merge.ts";
 import { ensureVapid, notify, testTelegram } from "../_shared/notify.ts";
-import { describeAiError, noteAiFailure, noteAiSuccess, operatorView, patchState } from "../_shared/operator.ts";
+import { describeAiError, noteAiFailure, operatorView } from "../_shared/operator.ts";
+import { aiStatus, clearProviderRest } from "../_shared/ai.ts";
 import { getSecret, OWNER_EDITABLE, type SecretName, setSecret } from "../_shared/secrets.ts";
 import { sendDraft, sendReply } from "../_shared/send.ts";
 import { wrap } from "../_shared/serve.ts";
@@ -87,6 +88,7 @@ async function status({ req }: Ctx) {
     { key: "push", label: "Turn on phone notifications", done: (pushes.count ?? 0) > 0 },
     { key: "cron", label: "Start the scheduler", done: cronJobs.length >= 7 && cronJobs.every((j) => j.active !== false) },
     { key: "agent", label: "Create the agent key and connect Claude Duet", done: has("agent_api_key_hash") },
+    { key: "backup", label: "Add a free Gemini key for the backup AI (for when Duet stops)", done: has("gemini_api_key") || has("groq_api_key") },
     { key: "whatsapp", label: "WhatsApp: connect the new SIM's number (Cloud API) or keep manual mode", done: settings.whatsapp.send_mode === "manual" || (has("wa_access_token") && !!settings.whatsapp.phone_number_id) },
     { key: "instagram", label: "Instagram: connect @sutra.jewelry so replies come in", done: has("ig_access_token") && !!settings.instagram.ig_user_id },
     { key: "footer", label: "Check the email footer (address and opt-out line)", done: !!settings.footer_text.trim() },
@@ -133,8 +135,9 @@ async function saveSecret({ p }: Ctx) {
   const value = typeof p.value === "string" ? p.value.trim() : "";
   await setSecret(name, value || null);
   await logEvent(value ? "secret_set" : "secret_cleared", "owner", { name });
-  // A new backup AI key gets a fresh try at once (after a credits or key error).
-  if (name === "anthropic_api_key") await patchState({ backup_error: null, backup_error_at: null });
+  // A new free AI key gets a fresh try at once (after a daily limit or a rejected key).
+  if (name === "gemini_api_key") await clearProviderRest("gemini");
+  if (name === "groq_api_key") await clearProviderRest("groq");
   return { ok: true, name, set: !!value };
 }
 
@@ -263,24 +266,24 @@ async function setCampaignStatus({ p }: Ctx, status: "paused" | "running" | "don
 // ---------------------------------------------------------------------------
 
 async function generateDraft({ p }: Ctx) {
-  if (!(await getSecret("anthropic_api_key"))) throw new HttpError(409, "Save an Anthropic API key in Settings → Backup, use a quick reply, or ask Duet to write the draft");
+  if (!(await aiStatus()).keys_saved) throw new HttpError(409, "Add a free Gemini key in Settings → Backup, use a quick reply, or ask Duet to write the draft");
   const thread = await must<{ id: string; lead_id: string; channel: "email" | "whatsapp" | "instagram"; subject: string | null }>(
     db().from("threads").select("id, lead_id, channel, subject").eq("id", id(p.thread_id, "thread_id")).single(),
   );
   const lead = await must<Lead>(db().from("leads").select("*").eq("id", thread.lead_id).single());
   let row: Row | null;
   try {
-    row = await writeAiDraft(thread, lead, await history(lead.id));
+    row = (await writeAiDraft(thread, lead, await history(lead.id))).row;
   } catch (e) {
     const d = describeAiError(e);
     if (d.kind === "account") {
       await noteAiFailure(e);
-      throw new HttpError(402, `${d.message} Meanwhile, use a quick reply or ask Duet.`);
+      throw new HttpError(429, `${d.message} Meanwhile, use a quick reply or ask Duet.`);
     }
-    throw new HttpError(502, "The AI didn't answer just now. Try again in a minute, or use a quick reply.");
+    if (d.kind === "thread") throw new HttpError(502, "The free AI couldn't write a draft for this one. Write it yourself, use a quick reply or ask Duet.");
+    throw new HttpError(503, "The free AI is busy just now. Try again in a minute, or use a quick reply.");
   }
-  if (!row) throw new HttpError(502, "The AI could not write a draft for this one. Write it yourself or ask Duet.");
-  await noteAiSuccess();
+  if (!row) throw new HttpError(422, "The AI thinks this message needs no answer. Write one yourself if you'd like to reply.");
   return row;
 }
 

@@ -17,7 +17,7 @@ type Any = any;
 
 const CHECK_ANCHOR: Record<string, string> = {
   domain: "domains", dns: "domains", mailbox: "mailboxes", cold: "mailboxes", verifier: "verifier", push: "notifications",
-  cron: "scheduler", agent: "duet", whatsapp: "whatsapp", instagram: "instagram", footer: "content",
+  cron: "scheduler", agent: "duet", backup: "backup", whatsapp: "whatsapp", instagram: "instagram", footer: "content",
 };
 const NOTIFY_LABEL: Record<string, string> = {
   new_reply: "Every new reply", interested: "A store sounds interested", draft_ready: "A reply draft is waiting for you",
@@ -182,8 +182,8 @@ function Sending({ st }: { st: Any }) {
           <Button size="sm" onClick={() => call.mutate({ action: "resume", params: { scope: "dm_queue" }, ok: "DM queue resumed" })}>Resume</Button>
         </div>
       ) : (
-        <Button size="sm" variant="ghost" onClick={() => call.mutate({ action: "pause", params: { scope: "dm_queue", hours: 48, reason: "Paused by owner" }, ok: "DM queue paused for 48 hours" })}>
-          <Pause className="size-4" />Pause the DM queue for 48 hours (use after an Instagram warning)
+        <Button size="sm" variant="ghost" className="h-auto! whitespace-normal! py-2 text-left" onClick={() => call.mutate({ action: "pause", params: { scope: "dm_queue", hours: 48, reason: "Paused by owner" }, ok: "DM queue paused for 48 hours" })}>
+          <Pause className="size-4 shrink-0" />Pause the DM queue for 48 hours (use after an Instagram warning)
         </Button>
       )}
       <Confirm open={killAsk} onClose={() => setKillAsk(false)} danger title="Pause everything?" confirmLabel="Pause everything" loading={call.isPending}
@@ -571,9 +571,9 @@ function Verifier({ st }: { st: Any }) {
 }
 
 const MODE_HINT: Record<string, string> = {
-  auto: "Duet handles replies. If it goes quiet while replies wait, the backup AI takes over; when Duet uses the connector again, it takes back over. You get a notification each time.",
+  auto: "Duet handles replies. If it goes quiet while replies wait, the free backup AI takes over; when Duet uses the connector again, it takes back over. You get a notification each time.",
   duet: "Only Duet. If Duet stops, replies wait until it's back or you answer them.",
-  backup: "Only the backup AI sorts and drafts replies, even while Duet runs. Duet can still research stores and work the DM queue.",
+  backup: "Only the free backup AI sorts and drafts replies, even while Duet runs. Duet can still research stores and work the DM queue.",
   manual: "No AI sorts or drafts replies. Clear replies are sorted by keywords, and quick replies help you answer fast.",
 };
 
@@ -585,7 +585,7 @@ function Backup({ st }: { st: Any }) {
   const n = (v: string, min: number, max: number) => Math.max(min, Math.min(max, Math.round(Number(v) || 0)));
   return (
     <Section id="backup" icon={<LifeBuoy className="size-5" />} title="Backup when Duet stops"
-      sub="Duet uses your Claude plan. When the plan's usage limit is reached, the Claude app is closed or Duet is disconnected, the app's own backup AI drafts replies instead. Nothing is ever sent without your tap.">
+      sub="Duet uses your Claude plan. When the plan's usage limit is reached, the Claude app is closed or Duet is disconnected, the app's own free backup AI drafts replies instead. Nothing is ever sent without your tap.">
       <OperatorStatus op={op} />
       <Field label="Who handles replies" group>
         <Segmented value={cfg.mode} onChange={(v) => put("operator", { ...cfg, mode: v })} options={[
@@ -608,20 +608,43 @@ function Backup({ st }: { st: Any }) {
       )}
       <div className="space-y-3 rounded-xl border border-line p-3">
         <div>
-          <div className="text-sm font-medium">Backup AI</div>
+          <div className="flex items-center gap-2 text-sm font-medium">Free backup AI <Badge tone="ok">free</Badge></div>
           <p className="mt-0.5 text-xs leading-relaxed text-muted">
-            Uses an Anthropic API key, billed per use by Anthropic and separate from your Claude plan, so it still works when the plan's limit is reached.
-            Create the key in the Claude Console (console.anthropic.com → API keys), add prepaid credits under Billing and set a monthly spend limit there.
-            Each reply it handles costs a few rupees.
+            Costs nothing: it runs on free AI keys. Get a Google Gemini key in a minute: open{" "}
+            <a className="font-medium text-maroon underline" href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer">aistudio.google.com/apikey</a>,
+            sign in with Google, tap <b>Create API key</b>, copy it and paste it below. No card needed.
+            If a key reaches its free daily limit, the backup rests until the limit resets and replies wait for you, with quick replies ready.
           </p>
         </div>
-        <SecretField st={st} name="anthropic_api_key" label="Anthropic API key" />
+        <div className="divide-y divide-line rounded-xl bg-sand/40 text-sm">
+          {(op.backup_providers ?? []).map((p) => (
+            <div key={p.id} className="flex items-center gap-2 px-3 py-2">
+              <span className="flex-1">{p.label}{p.model ? <span className="text-xs text-muted"> · {p.model}</span> : null}</span>
+              {!p.saved ? <Badge tone="neutral">no key</Badge>
+                : p.resting_until ? <Badge tone="warn">resting until {dateTime(p.resting_until)}</Badge>
+                : <Badge tone="ok">ready</Badge>}
+            </div>
+          ))}
+        </div>
+        <SecretField st={st} name="gemini_api_key" label="Google Gemini API key (free)" />
+        <SecretField st={st} name="groq_api_key" label="Groq API key (free, optional second key)" />
+        <p className="-mt-1 text-xs leading-relaxed text-muted">
+          Optional: a free Groq key from{" "}
+          <a className="font-medium text-maroon underline" href="https://console.groq.com/keys" target="_blank" rel="noreferrer">console.groq.com/keys</a>{" "}
+          takes over when the Gemini key is resting. On Google's free tier, Google may use what is sent to improve its products.
+        </p>
         <div className="divide-y divide-line">
           <Toggle checked={ai.auto_classify} onChange={(v) => put("ai", { ...ai, auto_classify: v })} label="Sort replies" sub="Interested, question, not now, unsubscribe…" />
           <Toggle checked={ai.auto_draft} onChange={(v) => put("ai", { ...ai, auto_draft: v })} label="Draft an answer for each reply" sub="Drafts wait for your OK in the Inbox." />
         </div>
-        <TextSetting label="Model" value={ai.model} onSave={(v) => v.trim() && put("ai", { ...ai, model: v.trim() })} hint="The Claude model the backup uses. Leave it as it is unless you have a reason to change it." />
-        <TextSetting label="Brand brief (what the backup knows about SUTRA)" area rows={6} value={ai.brand_brief} onSave={(v) => put("ai", { ...ai, brand_brief: v })} />
+        <details className="rounded-xl border border-line p-3 text-sm">
+          <summary className="cursor-pointer font-medium">More settings</summary>
+          <div className="mt-3 space-y-3">
+            <TextSetting label="Gemini model" value={ai.gemini_model ?? ""} placeholder="automatic" onSave={(v) => put("ai", { ...ai, gemini_model: v.trim() })} hint="Leave empty: the app picks a free model by itself." />
+            <TextSetting label="Groq model" value={ai.groq_model ?? ""} placeholder="automatic" onSave={(v) => put("ai", { ...ai, groq_model: v.trim() })} hint="Leave empty: the app picks a free model by itself." />
+            <TextSetting label="Brand brief (what the backup knows about SUTRA)" area rows={6} value={ai.brand_brief} onSave={(v) => put("ai", { ...ai, brand_brief: v })} />
+          </div>
+        </details>
       </div>
       <Button size="sm" loading={call.isPending && call.variables?.action === "operator_check"} onClick={() => call.mutate({ action: "operator_check", ok: "Checked" })}>
         <RefreshCw className="size-4" />Check now

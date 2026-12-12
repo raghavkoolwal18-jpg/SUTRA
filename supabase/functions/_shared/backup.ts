@@ -1,19 +1,17 @@
 // Runs with the scheduler every 5 minutes: decides who handles replies (see operator.ts),
 // tells the owner when that changes, and lets the backup catch up on replies Duet left waiting.
 import { queueItems } from "./agentcore.ts";
-import { classifyReply } from "./ai.ts";
+import { aiStatus, replyAssist } from "./ai.ts";
 import { db, maybe, must } from "./db.ts";
 import { logEvent } from "./events.ts";
-import { history, writeAiDraft } from "./inbound.ts";
+import { history, saveAiDraft } from "./inbound.ts";
 import { notify } from "./notify.ts";
 import {
-  backupBlocked,
   describeAiError,
   duetLastSeen,
   keywordClassify,
   minutesText,
   noteAiFailure,
-  noteAiSuccess,
   type OperatorName,
   type OperatorState,
   patchState,
@@ -26,7 +24,7 @@ import { getSecret } from "./secrets.ts";
 import { getSettings, type Settings } from "./settings.ts";
 import type { Lead } from "./types.ts";
 
-/** Replies the backup AI handles per run (each one is one or two Claude calls). */
+/** Replies the backup AI handles per run: one free AI call each, which keeps well inside the free per-minute limits. */
 const BATCH = 4;
 
 export async function operatorWatch(): Promise<Record<string, unknown>> {
@@ -35,8 +33,8 @@ export async function operatorWatch(): Promise<Record<string, unknown>> {
   const st = settings.operator_state;
   const now = Date.now();
   const iso = new Date(now).toISOString();
-  const [aiKey, agentKey, lastSeen, waiting] = await Promise.all([
-    getSecret("anthropic_api_key"),
+  const [ai, agentKey, lastSeen, waiting] = await Promise.all([
+    aiStatus(settings),
     getSecret("agent_api_key_hash"),
     duetLastSeen(),
     waitingThreads(),
@@ -68,7 +66,7 @@ export async function operatorWatch(): Promise<Record<string, unknown>> {
     }
   }
 
-  const backupOk = !!aiKey && !backupBlocked(next, now);
+  const backupOk = ai.ready;
   const active = pickActive(cfg.mode, cfg.mode === "auto" && next.failover, backupOk);
   next.last_active = active;
 
@@ -78,7 +76,7 @@ export async function operatorWatch(): Promise<Record<string, unknown>> {
     if (applied && st.last_active && st.last_active !== active) {
       await logEvent("operator_switched", "system", { from: st.last_active, to: active, reason: next.reason });
     }
-    if (applied && failoverChanged && tell) await tellOwner(next, active, !!aiKey);
+    if (applied && failoverChanged && tell) await tellOwner(next, active, ai.keys_saved > 0);
   }
 
   let work: Record<string, unknown> | null = null;
@@ -117,14 +115,14 @@ async function tellOwner(st: OperatorState, active: OperatorName, keySaved: bool
     await notify({
       type: "operator",
       title: "Backup AI took over from Duet",
-      body: `${st.reason} The backup sorts replies and drafts answers for your OK; nothing is sent by itself.${dm}`,
+      body: `${st.reason} The free backup AI sorts replies and drafts answers for your OK; nothing is sent by itself.${dm}`,
       url: "/inbox",
     });
   } else {
     await notify({
       type: "operator",
       title: "Duet is offline: replies wait for you",
-      body: `${st.reason} ${keySaved ? "The backup AI can't run right now (see Settings → Backup)." : "Save an Anthropic API key in Settings → Backup so the backup AI can draft for you."} Quick replies are ready in the Inbox.${dm}`,
+      body: `${st.reason} ${keySaved ? "The free backup AI is resting right now (see Settings → Backup)." : "Add a free Gemini key in Settings → Backup so the backup AI can draft for you."} Quick replies are ready in the Inbox.${dm}`,
       url: "/settings#backup",
     });
   }
@@ -143,8 +141,11 @@ async function backupWork(settings: Settings, waiting: WaitingThread[]): Promise
     } catch (e) {
       const d = describeAiError(e);
       if (d.kind === "account") {
-        await noteAiFailure(e);
-        out.stopped = d.message;
+        if (await noteAiFailure(e)) {
+          out.stopped = d.message;
+          break;
+        }
+        out.retry_later = true; // another free key took over; try this one again next run
         break;
       }
       if (d.kind === "transient") {
@@ -157,7 +158,6 @@ async function backupWork(settings: Settings, waiting: WaitingThread[]): Promise
       await db().from("threads").update({ backup_attempt_at: new Date().toISOString() }).eq("id", t.id);
     }
   }
-  if (out.drafted) await noteAiSuccess();
   if (out.stopped) await keywordPass(waiting);
   if (out.drafted) {
     await notify({
@@ -179,18 +179,21 @@ async function handleThread(t: WaitingThread, settings: Settings): Promise<{ sor
   );
   const lines = await history(lead.id);
   let classification = last?.classification ?? null;
+  const needSort = !!last && !classification && settings.ai.auto_classify;
+  const needDraft = settings.ai.auto_draft && classification !== "unsubscribe" && classification !== "auto_reply";
+  // One free AI call does both jobs.
+  const assist = needSort || needDraft ? await replyAssist(lead, lines, t.channel) : null;
   let sorted = false;
   if (last && !classification) {
-    if (settings.ai.auto_classify) classification = (await classifyReply(lead, lines.slice(0, -1), last.body ?? ""))?.classification ?? null;
-    classification = classification ?? keywordClassify(last.body ?? "");
+    classification = (needSort ? assist?.classification : null) ?? keywordClassify(last.body ?? "");
     if (classification) {
       await db().from("messages").update({ classification }).eq("id", last.id);
       sorted = true;
     }
   }
   let drafted = false;
-  if (settings.ai.auto_draft && classification !== "unsubscribe" && classification !== "auto_reply") {
-    drafted = !!(await writeAiDraft({ id: t.id, channel: t.channel, subject: t.subject }, lead, lines));
+  if (assist && needDraft && classification !== "unsubscribe" && classification !== "auto_reply") {
+    drafted = !!(await saveAiDraft({ id: t.id, channel: t.channel, subject: t.subject }, lead, assist));
   }
   return { sorted, drafted };
 }

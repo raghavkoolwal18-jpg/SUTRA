@@ -18,10 +18,28 @@ About 45 minutes the first time, plus Meta/Google approvals that run in the back
 | MillionVerifier | checks every email before the first send | pay per check |
 | Meta developer app | WhatsApp Cloud API (new SIM) and Instagram replies | free; WhatsApp charges per conversation |
 | Claude plan with Duet (Max recommended) | the operator | see your plan |
-| Anthropic API key (Claude Console) | the backup when Duet stops: sorts replies and drafts answers when your Claude plan's limit is reached | pay per use, a few rupees per reply; set a spend limit |
+| Google Gemini API key (aistudio.google.com/apikey), optionally a Groq key | the free backup when Duet stops: sorts replies and drafts answers when your Claude plan's limit is reached | free (daily limits; it rests when one is reached) |
 
 To reach 500+ touches a day: about 300 to 350 emails (3 sending domains × 3 to 4 mailboxes once warmed up),
 30 WhatsApp and 35 Instagram DMs, plus follow-ups. Start smaller; the caps ramp up by themselves.
+
+## Deploying with GitHub Actions (easiest)
+
+`.github/workflows/deploy.yml` deploys everything (Supabase and Netlify) on every push that touches the app
+or the backend, and on demand (Actions → Deploy → Run workflow). It needs two repository secrets, added
+under GitHub → Settings → Secrets and variables → Actions:
+
+- `SUPABASE_ACCESS_TOKEN`: a Supabase access token (supabase.com/dashboard/account/tokens) with access to
+  the project.
+- `NETLIFY_AUTH_TOKEN`: a Netlify personal access token (User settings → Applications).
+
+It applies the database changes through Supabase's API, sets the encryption key once, deploys the seven
+functions, turns sign-ups off, then builds the app and publishes it on a Netlify site named
+`sutra-b2b-<first 6 letters of the project ref>`. The run's summary shows the app link. If the token sees
+more than one Supabase project, add a repository variable `SUPABASE_PROJECT_REF`. Then create your login in
+the Supabase dashboard (Authentication → Users → Add user → Create new user, Auto Confirm on).
+
+The manual way, from a computer, follows.
 
 ## 1. Backend (Supabase)
 
@@ -83,9 +101,10 @@ To reach 500+ touches a day: about 300 to 350 emails (3 sending domains × 3 to 
 4. **Start the scheduler** (one tap). It sends, checks inboxes every 2 minutes, verifies emails and sends
    the 9 pm summary.
 5. **Claude Duet**: create the agent key and connect Duet (see `duet/README.md`).
-6. **Backup when Duet stops**: in the Claude Console (console.anthropic.com) add prepaid credits, set a
-   monthly spend limit and create an API key; paste it here and keep the mode on **Auto**. If Duet's plan
-   limit is reached, the backup drafts replies until Duet is back (see `duet/README.md`).
+6. **Backup when Duet stops**: get a free Google Gemini key at aistudio.google.com/apikey (sign in with
+   Google, Create API key; no card), paste it here and keep the mode on **Auto**. A free Groq key
+   (console.groq.com/keys) is an optional second key. If Duet's plan limit is reached, the free backup
+   drafts replies until Duet is back (see `duet/README.md`).
 7. **WhatsApp**: keep **Manual** mode (the app prepares each message and you send it from the phone), or
    register the new SIM's number on WhatsApp Cloud API and fill in the IDs, token, app secret and
    verify token. Webhook URL is shown in the app. The first message to a store must be an approved
@@ -124,7 +143,7 @@ Then: **Stores** fills up as Duet researches, **Push** sends completed stores to
 `dev/start-local.sh` starts a throwaway stack (Postgres 16, PostgREST and a small gateway that runs the
 Edge Functions with simulated email/WhatsApp/Instagram), and `deno run -A dev/e2e.ts` runs the end-to-end
 test (security, connector, stores, campaigns, sending, replies, webhooks, the backup when Duet stops).
-In that test mode the Anthropic key `mock-ok` gives canned AI answers and `mock-no-credit` acts like an
-account without credits. `dev/test-logic.sql` tests the
+In that test mode the free AI keys `mock-ok` give canned answers, `mock-quota` acts like a key that reached
+its daily limit, `mock-bad-key` like a rejected key, and `mock-new-models` makes the app find a new model. `dev/test-logic.sql` tests the
 database rules. Point the app at it with `app/.env.local` (`VITE_SUPABASE_URL=http://127.0.0.1:54321`,
 the anon key from `dev/.local-keys.json`, `VITE_DISABLE_REALTIME=1`).

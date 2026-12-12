@@ -105,13 +105,14 @@ Duet runs on your Claude plan. When the plan's usage limit is reached, the Claud
 disconnected, Duet stops calling the app. The Command Center notices and covers for it:
 
 1. **Duet** handles replies while it's working.
-2. **Backup AI**: if Duet has been quiet for 2 hours *and* a store's reply has waited an hour without a
-   draft, the app's own AI sorts the replies and drafts answers. It uses an Anthropic API key, billed per
-   use by Anthropic and separate from your Claude plan, so it still works when the plan's limit is reached.
-   You get a notification, and its drafts wait in the Inbox for your **Approve & send**. It never sends
-   anything by itself.
-3. **You**: if no API key is saved or its credits run out, replies wait for you. Clear ones are still sorted
-   (by keywords), and **quick replies** in the Inbox fill in a ready answer in one tap.
+2. **Free backup AI**: if Duet has been quiet for 2 hours *and* a store's reply has waited an hour without
+   a draft, the app's own AI sorts the replies and drafts answers. It runs on a free Google Gemini key (and
+   a free Groq key, if you add one), so it costs nothing and still works when your Claude plan's limit is
+   reached. You get a notification, and its drafts wait in the Inbox for your **Approve & send**. It never
+   sends anything by itself.
+3. **You**: if no free key is saved, or every key has reached its free daily limit, replies wait for you.
+   Clear ones are still sorted (by keywords), and **quick replies** in the Inbox fill in a ready answer in
+   one tap. A key that reached its limit starts again by itself once the limit resets.
 
 As soon as Duet uses the connector again, it takes back over and you get a notification. Drafts the backup
 wrote stay in the Inbox, and Duet sees them too. The app's **Home** tab always shows who is handling replies.
@@ -122,8 +123,9 @@ The backup covers replies only. Store research and the Instagram DM queue wait f
 Queues tab works by hand). Scheduled emails and the app's 9 pm summary keep running, because the app does
 those itself.
 
-To set it up: in the Claude Console (console.anthropic.com) add prepaid credits under Billing, set a
-monthly spend limit, create an API key, and paste it in **Settings → Backup when Duet stops**.
+To set it up: open aistudio.google.com/apikey, sign in with Google, tap **Create API key**, and paste the
+key in **Settings → Backup when Duet stops**. No card needed. On Google's free tier, Google may use what is
+sent to improve its products.
 
 ## Checking it works
 

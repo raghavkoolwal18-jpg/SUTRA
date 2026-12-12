@@ -1,12 +1,12 @@
 // Everything that comes in: email replies and bounces, WhatsApp and Instagram messages.
 import { db, maybe, must } from "./db.ts";
-import { type Classification, classifyReply, draftReply, type ThreadLine } from "./ai.ts";
+import { type Assist, type Classification, replyAssist, type ThreadLine } from "./ai.ts";
 import { logEvent } from "./events.ts";
 import { checkSenderBounces, pauseSender } from "./health.ts";
 import { type InboundMail, listInbox, MailAuthError } from "./mail/index.ts";
 import { isAutoReply, parseBounce, stripQuoted } from "./mail/parse.ts";
 import { notify } from "./notify.ts";
-import { activeOperator, keywordClassify, noteAiFailure, noteAiSuccess } from "./operator.ts";
+import { activeOperator, describeAiError, keywordClassify, noteAiFailure } from "./operator.ts";
 import { getSettings } from "./settings.ts";
 import type { Lead, Sender } from "./types.ts";
 
@@ -47,14 +47,17 @@ export async function history(leadId: string): Promise<ThreadLine[]> {
   return rows.reverse().map((r) => ({ direction: r.direction, channel: r.channel, body: r.body, at: r.received_at ?? r.sent_at }));
 }
 
-/** Writes a reply draft with the backup AI; it replaces an older waiting draft on the thread. Throws API errors. */
-export async function writeAiDraft(
-  thread: { id: string | null; channel: "email" | "whatsapp" | "instagram"; subject: string | null },
-  lead: Lead,
-  lines: ThreadLine[],
-): Promise<Record<string, unknown> | null> {
-  const draft = await draftReply(lead, lines, thread.channel);
-  if (!draft) return null;
+type DraftThread = { id: string | null; channel: "email" | "whatsapp" | "instagram"; subject: string | null };
+
+/** Sorts the latest reply and drafts an answer with the free backup AI (one call). Throws AiError. */
+export async function writeAiDraft(thread: DraftThread, lead: Lead, lines: ThreadLine[]): Promise<{ assist: Assist; row: Record<string, unknown> | null }> {
+  const assist = await replyAssist(lead, lines, thread.channel);
+  return { assist, row: await saveAiDraft(thread, lead, assist) };
+}
+
+/** Saves the backup AI's draft (it replaces an older waiting draft on the thread). Null when it wrote none. */
+export async function saveAiDraft(thread: DraftThread, lead: Lead, draft: Assist): Promise<Record<string, unknown> | null> {
+  if (!draft.needs_reply || !draft.body) return null;
   if (thread.id) {
     await db().from("drafts").update({ status: "skipped", updated_at: new Date().toISOString() }).eq("thread_id", thread.id).eq("status", "waiting");
   }
@@ -98,17 +101,23 @@ export async function recordInbound(input: InboundInput): Promise<{ message_id: 
   const lead = await must<Lead>(db().from("leads").select("*").eq("id", input.leadId).single());
   await logEvent("message_received", "system", { channel: input.channel, message_id: data.id, classification }, lead.id);
 
+  // The free backup AI (when it's the active operator) sorts the reply and drafts an answer in one call.
   const operator = await activeOperator(settings);
-  let useAi = operator === "backup";
-  const lines = useAi ? await history(lead.id) : [];
-  if (!classification && useAi && settings.ai.auto_classify) {
+  let assist: Assist | null = null;
+  const wantAi = operator === "backup" && (settings.ai.auto_classify || settings.ai.auto_draft) &&
+    initial !== "unsubscribe" && initial !== "auto_reply";
+  if (wantAi) {
+    let attempted = true;
     try {
-      const out = await classifyReply(lead, lines.slice(0, -1), input.body);
-      if (out) classification = out.classification;
+      assist = await replyAssist(lead, await history(lead.id), input.channel);
     } catch (e) {
-      if (await noteAiFailure(e)) useAi = false;
+      const kind = describeAiError(e).kind;
+      if (kind === "account") await noteAiFailure(e);
+      attempted = kind === "thread"; // busy or resting: the 5-minute backup run tries it again
     }
+    if (attempted && data.thread_id) await db().from("threads").update({ backup_attempt_at: new Date().toISOString() }).eq("id", data.thread_id);
   }
+  if (!classification && settings.ai.auto_classify && assist?.classification) classification = assist.classification;
   // No AI on this reply: sort the clear cases by keywords (Duet sorts its own).
   if (!classification && operator !== "duet") classification = keywordClassify(input.body);
   if (classification !== initial) await db().from("messages").update({ classification }).eq("id", data.id);
@@ -124,14 +133,8 @@ export async function recordInbound(input: InboundInput): Promise<{ message_id: 
     tag: `thread-${data.thread_id ?? data.id}`,
   });
 
-  if (useAi && settings.ai.auto_draft && classification !== "unsubscribe") {
-    try {
-      await writeAiDraft({ id: data.thread_id, channel: input.channel, subject: input.subject ?? null }, lead, lines);
-      await noteAiSuccess();
-    } catch (e) {
-      await noteAiFailure(e);
-    }
-    if (data.thread_id) await db().from("threads").update({ backup_attempt_at: new Date().toISOString() }).eq("id", data.thread_id);
+  if (assist && settings.ai.auto_draft && classification !== "unsubscribe") {
+    await saveAiDraft({ id: data.thread_id, channel: input.channel, subject: input.subject ?? null }, lead, assist);
   }
   return { message_id: data.id, classification };
 }

@@ -1,11 +1,11 @@
-// Who handles replies right now: Claude Duet, the backup AI, or the owner alone.
+// Who handles replies right now: Claude Duet, the free backup AI, or the owner alone.
 // Duet runs on the owner's Claude plan. When it goes quiet (usage limit reached, app closed,
 // disconnected) while replies pile up, the backup AI takes over: it sorts replies and drafts
-// answers with the owner's Anthropic API key, which is billed separately from the Claude plan.
-// When Duet calls the connector again it takes back over. If the backup can't run either
-// (no key, no credits), replies wait for the owner, sorted by keywords, with quick replies.
+// answers with free keys (Google Gemini, then Groq; see ai.ts). When Duet calls the connector
+// again it takes back over. If the backup can't run either (no free key saved, or every key has
+// reached its free daily limit), replies wait for the owner, sorted by keywords, with quick replies.
 // Nothing is ever sent without the owner's approval, whichever of the three is active.
-import type { Classification } from "./ai.ts";
+import { AiError, aiStatus, type Classification } from "./ai.ts";
 import { db, maybe, must } from "./db.ts";
 import { logEvent } from "./events.ts";
 import { notify } from "./notify.ts";
@@ -15,13 +15,6 @@ import { getSettings, type Settings, setSetting } from "./settings.ts";
 export type OperatorName = "duet" | "backup" | "manual";
 export type OperatorMode = Settings["operator"]["mode"];
 export type OperatorState = Settings["operator_state"];
-
-/** After a credits or key error, the backup AI tries again after this long (or at once when a new key is saved). */
-export const BACKUP_RETRY_MINUTES = 60;
-
-export function backupBlocked(st: OperatorState, now = Date.now()): boolean {
-  return !!st.backup_error && !!st.backup_error_at && now - Date.parse(st.backup_error_at) < BACKUP_RETRY_MINUTES * 60_000;
-}
 
 export function pickActive(mode: OperatorMode, duetDown: boolean, backupOk: boolean): OperatorName {
   if (mode === "duet") return "duet";
@@ -35,7 +28,7 @@ export async function activeOperator(settings?: Settings): Promise<OperatorName>
   const s = settings ?? await getSettings();
   const mode = s.operator.mode;
   if (mode === "duet" || mode === "manual") return mode;
-  const backupOk = !!(await getSecret("anthropic_api_key")) && !backupBlocked(s.operator_state);
+  const backupOk = (await aiStatus(s)).ready;
   const duetDown = mode === "auto" && (s.operator_state.failover || !(await getSecret("agent_api_key_hash")));
   return pickActive(mode, duetDown, backupOk);
 }
@@ -84,17 +77,17 @@ export async function operatorView(settings?: Settings): Promise<Record<string, 
   const s = settings ?? await getSettings();
   const st = s.operator_state;
   const mode = s.operator.mode;
-  const [aiKey, agentKey, lastSeen, waiting] = await Promise.all([
-    getSecret("anthropic_api_key"),
+  const [ai, agentKey, lastSeen, waiting] = await Promise.all([
+    aiStatus(s),
     getSecret("agent_api_key_hash"),
     duetLastSeen(),
     waitingThreads(),
   ]);
   const cutoff = Date.now() - s.operator.reply_wait_minutes * 60_000;
-  const backupOk = !!aiKey && !backupBlocked(st);
+  const backupOk = ai.ready;
   const duetDown = mode === "auto" && (st.failover || !agentKey);
   const active = pickActive(mode, duetDown, backupOk);
-  const backupIssue = !aiKey ? "No Anthropic API key is saved for the backup AI." : backupBlocked(st) ? st.backup_error : null;
+  const backupIssue = !ai.keys_saved ? "No free AI key is saved yet (Settings → Backup)." : ai.error;
   let reason: string;
   if (mode === "duet") reason = "Set to Duet only: the backup never takes over.";
   else if (mode === "manual") reason = "Set to you only: no AI sorts or drafts replies.";
@@ -110,12 +103,10 @@ export async function operatorView(settings?: Settings): Promise<Record<string, 
     since: st.since,
     duet_connected: !!agentKey,
     duet_last_seen: lastSeen,
-    backup_key_saved: !!aiKey,
-    backup_error: st.backup_error,
-    backup_error_at: st.backup_error_at,
-    backup_retry_at: st.backup_error && st.backup_error_at
-      ? new Date(Date.parse(st.backup_error_at) + BACKUP_RETRY_MINUTES * 60_000).toISOString()
-      : null,
+    backup_key_saved: ai.keys_saved > 0,
+    backup_error: ai.error,
+    backup_retry_at: ai.retry_at,
+    backup_providers: ai.providers,
     replies_without_draft: waiting.length,
     overdue_replies: waiting.filter((t) => Date.parse(t.last_inbound_at) <= cutoff).length,
     offline_after_minutes: s.operator.offline_after_minutes,
@@ -172,45 +163,35 @@ export async function noteDuetActive(): Promise<void> {
 
 export type AiErrorKind = "account" | "thread" | "transient";
 
-/** account: credits, key or model problems that stop every call; thread: this one request was refused; transient: overload, network. */
+/** account: every free key is resting or rejected; thread: this one request failed; transient: busy, network. */
 export function describeAiError(e: unknown): { kind: AiErrorKind; message: string } {
-  const status = typeof (e as { status?: unknown })?.status === "number" ? (e as { status: number }).status : 0;
+  if (e instanceof AiError) return { kind: e.kind, message: e.message };
   const raw = e instanceof Error ? e.message : String(e);
-  if (/credit balance|purchase credits|plans? (&|and) billing|billing|spend(ing)? limit|usage limits?|quota/i.test(raw)) {
-    return { kind: "account", message: "The Anthropic API account is out of credits or reached its spend limit. Add credits in the Claude Console (Billing)." };
-  }
-  if (status === 401) return { kind: "account", message: "The Anthropic API key was rejected. Paste a new key in Settings → Backup." };
-  if (status === 403) return { kind: "account", message: "This Anthropic API key isn't allowed to use the model. Check its workspace in the Claude Console." };
-  if (status === 404) return { kind: "account", message: "The model set in Settings → Backup isn't available to this key. Put the default back." };
-  if (status === 400 || status === 413 || status === 422) return { kind: "thread", message: raw.slice(0, 300) };
   return { kind: "transient", message: raw.slice(0, 300) };
 }
 
-/** Records a failed backup AI call. Returns true when the backup has to stop (credits, key). */
+/**
+ * Records a failed backup AI call. Returns true when the backup has to stop because no free key
+ * can be used now; the owner is told once, until a key works again.
+ */
 export async function noteAiFailure(e: unknown): Promise<boolean> {
   const d = describeAiError(e);
   console.error("backup AI call failed:", d.kind, d.message);
   if (d.kind !== "account") return false;
-  const before = (await getSettings()).operator_state;
-  await patchState({ backup_error: d.message, backup_error_at: new Date().toISOString() });
-  if (!before.backup_error) {
-    await logEvent("backup_ai_error", "system", { error: d.message });
+  const s = await getSettings();
+  const ai = await aiStatus(s);
+  if (ai.ready) return false; // another free key can still answer
+  if (!s.ai_state.down_notified) {
+    await setSetting("ai_state", { ...s.ai_state, down_notified: true });
+    await logEvent("backup_ai_error", "system", { error: ai.error ?? d.message });
     await notify({
       type: "operator",
-      title: "Backup AI stopped",
-      body: `${d.message} Until then new replies wait for you, with quick replies ready in the Inbox. It tries again every hour, or as soon as you save a new key.`,
+      title: "Free backup AI is resting",
+      body: `${ai.error ?? d.message} Until it's back, new replies wait for you, with quick replies ready in the Inbox.${ai.retry_at ? " It starts again by itself." : ""}`,
       url: "/settings#backup",
     });
   }
   return true;
-}
-
-/** A backup AI call worked: clear an old error. */
-export async function noteAiSuccess(): Promise<void> {
-  const s = await getSettings();
-  if (!s.operator_state.backup_error) return;
-  await patchState({ backup_error: null, backup_error_at: null });
-  await logEvent("backup_ai_ok", "system", {});
 }
 
 // ---------------------------------------------------------------------------
