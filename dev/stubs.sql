@@ -32,4 +32,5 @@ grant usage on schema public, auth to anon, authenticated, service_role;
 grant execute on all functions in schema auth to anon, authenticated, service_role;
 -- Like a new Supabase project: no automatic table access for the API roles. The migrations grant it
 -- (20261212000009_grants.sql), so these tests catch a table they forget.
-alter default privileges in schema public grant all on functions to anon, authenticated, service_role;
+-- No blanket function grants either: Postgres's own default (execute for PUBLIC) is what a real
+-- Supabase project has, so a function the migrations revoke and forget to grant back fails here too.
