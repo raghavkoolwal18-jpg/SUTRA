@@ -170,6 +170,12 @@ async function oauthStart({ p }: Ctx) {
     throw new HttpError(409, `Add the ${provider === "gmail" ? "Google" : "Microsoft"} OAuth client ID and secret in Settings → Mailboxes first`);
   }
   const hint = opt(p.login_hint) ?? null;
+  // A company's own Microsoft app only signs in people of its own tenant, and "common" is refused for it.
+  // The mailbox's domain names that tenant, so use it when no tenant is set.
+  const domain = hint?.includes("@") ? hint.split("@")[1].toLowerCase() : null;
+  if (provider === "microsoft365" && domain && (!settings.microsoft_oauth.tenant || settings.microsoft_oauth.tenant === "common")) {
+    await setSetting("microsoft_oauth", { ...settings.microsoft_oauth, tenant: domain });
+  }
   return { url: await oauthStartUrl(provider, await makeState(provider, hint), hint) };
 }
 
