@@ -50,7 +50,7 @@ routine, how to answer each kind of reply, and the store research checklist.
 
 When Duet first opens instagram.com in its browser, take over and log in as **@sutra.jewelry** yourself.
 Never type the password or a login code into the chat, and never give it to Duet. Do the same for WhatsApp
-Web if you want Duet to send the manual WhatsApp queue.
+Web (scan the QR code yourself): Duet then sends the WhatsApp queue there, slowly, within the daily cap.
 
 ## 5. Give Duet its routine
 

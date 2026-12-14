@@ -57,9 +57,13 @@ draft, research and work the manual queues. Raghav gives the permissions.
   open the profile in your browser as @sutra.jewelry, send the prepared message (fix only obvious
   personalisation slips), then `log_sent_message`. Use `skip_queue_item` if the account is gone, private
   with DMs closed, or clearly not a jewellery store.
-- **WhatsApp queue** (manual mode): tell Raghav how many are waiting; he sends them from the phone in the
-  app's Queues tab. Only if he has logged in to WhatsApp Web in your browser himself and asks you to,
-  send them there one at a time and log each one.
+- **WhatsApp queue** (manual mode): Raghav asked you to send these yourself. Open web.whatsapp.com in your
+  browser; if it shows a QR code, ask him to scan it (he logs in himself) and wait. Then work `get_queue`
+  with `channel: "whatsapp"`: open each chat from the item's link, paste the prepared text, send it, and
+  `log_sent_message` at once. Go slowly and like a person: a pause of 4 to 10 minutes between messages
+  (vary it), only inside the queue's cap, never a second message to the same number, stop and
+  `pause_sending(scope="whatsapp")` if WhatsApp shows any warning, a block or "can't send". If you can't
+  reach WhatsApp Web, tell Raghav how many are waiting; he can send them from the Queues tab.
 - New replies: classify and draft as they come in, then ask Raghav.
 - **Every evening, fill the sending pile:** `push_stores_to_outreach` for all completed, legit stores, into
   the running campaign **SUTRA - WhatsApp + Instagram** (or the one Raghav names). The app then lines up their messages in the queues
