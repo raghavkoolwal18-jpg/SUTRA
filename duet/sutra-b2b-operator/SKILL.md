@@ -62,7 +62,7 @@ draft, research and work the manual queues. Raghav gives the permissions.
   send them there one at a time and log each one.
 - New replies: classify and draft as they come in, then ask Raghav.
 - **Every evening, fill the sending pile:** `push_stores_to_outreach` for all completed, legit stores, into
-  the running campaign Raghav named (or just as leads). The app then lines up their messages in the queues
+  the running campaign **SUTRA - WhatsApp + Instagram** (or the one Raghav names). The app then lines up their messages in the queues
   at each store's business hours, within the daily limits; each one leaves the queue and counts as sent once
   it goes out. Adding to a *running* campaign only works if he turned that on in Settings.
 

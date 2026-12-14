@@ -177,6 +177,9 @@ check("search_leads finds the lead and email verified", !leadsAfter.isError && l
 // Campaign drafted by Duet, launched by the owner only
 const camp = await tool("create_campaign_draft", { name: "Test: India silver boutiques", segment_filter: { regions: ["india"], require_email: true } });
 check("campaign created as draft by the agent", !camp.isError && camp.data.campaign?.status === "draft", camp.text);
+const seeded = await sb.from("campaigns").select("id, status").eq("name", "SUTRA - WhatsApp + Instagram").single();
+const seededPrev = await app("preview_campaign", { campaign_id: seeded.data?.id });
+check("the ready WhatsApp + Instagram campaign is a draft with clean steps", seeded.data?.status === "draft" && seededPrev.status === 200 && (seededPrev.body?.lint ?? []).length === 3 && (seededPrev.body?.lint ?? []).every((l: any) => !l.issues.length), seededPrev.body?.lint ?? seededPrev);
 const campaignId = camp.data.campaign?.id;
 
 // ---------------------------------------------------------------------------
