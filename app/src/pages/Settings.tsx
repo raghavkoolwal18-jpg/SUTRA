@@ -563,7 +563,7 @@ function Notifications({ st }: { st: Any }) {
 function Verifier({ st }: { st: Any }) {
   const { call } = useSettingsActions();
   return (
-    <Section id="verifier" icon={<Check className="size-5" />} title="Email checking (MillionVerifier)" sub="Every address is checked before its first email. Invalid ones are never sent; catch-all ones are limited.">
+    <Section id="verifier" icon={<Check className="size-5" />} title="Email checking" sub="Every address is checked before its first email. Invalid ones are never sent; catch-all ones are limited. The free built-in check (address shape, throwaway domains, and a DNS lookup of the domain's mail servers) runs when no key is saved. A MillionVerifier key is optional and also spots dead mailboxes on a live domain.">
       <SecretField st={st} name="millionverifier_api_key" label="MillionVerifier API key" />
       <Button size="sm" loading={call.isPending && call.variables?.action === "verify_now"} onClick={() => call.mutate({ action: "verify_now", ok: "Checked the waiting addresses" })}>Check waiting addresses now</Button>
     </Section>

@@ -179,6 +179,9 @@ const camp = await tool("create_campaign_draft", { name: "Test: India silver bou
 check("campaign created as draft by the agent", !camp.isError && camp.data.campaign?.status === "draft", camp.text);
 const seeded = await sb.from("campaigns").select("id, status").eq("name", "SUTRA - WhatsApp + Instagram").single();
 const seededPrev = await app("preview_campaign", { campaign_id: seeded.data?.id });
+const mail = await sb.from("campaigns").select("id, status").eq("name", "SUTRA - Email").single();
+const mailPrev = await app("preview_campaign", { campaign_id: mail.data?.id });
+check("the ready Email campaign is a draft with clean steps", mail.data?.status === "draft" && mailPrev.status === 200 && (mailPrev.body?.lint ?? []).length === 4 && (mailPrev.body?.lint ?? []).every((l: any) => !l.issues.length), mailPrev.body?.lint ?? mailPrev);
 check("the ready WhatsApp + Instagram campaign is a draft with clean steps", seeded.data?.status === "draft" && seededPrev.status === 200 && (seededPrev.body?.lint ?? []).length === 3 && (seededPrev.body?.lint ?? []).every((l: any) => !l.issues.length), seededPrev.body?.lint ?? seededPrev);
 const campaignId = camp.data.campaign?.id;
 

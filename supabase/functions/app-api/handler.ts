@@ -84,7 +84,7 @@ async function status({ req }: Ctx) {
     { key: "dns", label: "SPF, DKIM and DMARC pass on a sending domain", done: dnsOk },
     { key: "mailbox", label: "Connect at least one mailbox (Google Workspace or Microsoft 365)", done: senders.length > 0 },
     { key: "cold", label: "Turn on cold sending for a warmed-up mailbox", done: coldSenders > 0 },
-    { key: "verifier", label: "Add your MillionVerifier API key", done: has("millionverifier_api_key") },
+    { key: "verifier", label: "Email checking is on (free built-in check; a MillionVerifier key is optional)", done: true },
     { key: "push", label: "Turn on phone notifications", done: (pushes.count ?? 0) > 0 },
     { key: "cron", label: "Start the scheduler", done: cronJobs.length >= 7 && cronJobs.every((j) => j.active !== false) },
     { key: "agent", label: "Create the agent key and connect Claude Duet", done: has("agent_api_key_hash") },

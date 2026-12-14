@@ -97,8 +97,8 @@ its products.
    exact steps are in `docs/DEPLOY.md` under *First-time setup in the app*). Paste its client ID and secret
    under **Sign-in setup**, then connect each mailbox with **Google Workspace** or **Microsoft 365**.
 4. Warm up every mailbox for about 2 weeks with a warm-up tool. Keep **Cold sending** off until then.
-5. **Settings → Email checking**: paste your MillionVerifier API key. Every address is checked before its
-   first email.
+5. **Email checking** needs nothing: the free built-in check (address shape, throwaway domains, and a DNS
+   lookup of the domain's mail servers) runs by itself. A MillionVerifier key is optional.
 6. **Settings → Email details**: check the footer (your address and the opt-out line) and set your
    wholesale page link.
 

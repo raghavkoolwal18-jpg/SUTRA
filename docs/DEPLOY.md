@@ -15,7 +15,7 @@ About 45 minutes the first time, plus Meta/Google approvals that run in the back
 | A second domain, e.g. `sutrajewels.in` | cold email, so your main domain is never at risk | about ₹800/year |
 | Google Workspace or Microsoft 365 mailboxes on that domain | sending; 3 to 5 mailboxes at 30 emails a day each cover 100 to 150 emails a day per domain | about ₹150 to ₹600 per mailbox/month |
 | A warm-up tool (e.g. Instantly, Lemwarm, Warmbox) | warms each mailbox for about 2 weeks before cold sending | from about $15/mo |
-| MillionVerifier | checks every email before the first send | pay per check |
+| MillionVerifier (optional) | stricter email checking; without it the free built-in check runs | pay per check |
 | Meta developer app | WhatsApp Cloud API (new SIM) and Instagram replies | free; WhatsApp charges per conversation |
 | Claude plan with Duet (Max recommended) | the operator | see your plan |
 | Google Gemini API key (aistudio.google.com/apikey), optionally a Groq key | the free backup when Duet stops: sorts replies and drafts answers when your Claude plan's limit is reached | free (daily limits; it rests when one is reached) |
@@ -97,7 +97,7 @@ The manual way, from a computer, follows.
      `Mail.Send`, `Mail.ReadWrite`, `offline_access`, `User.Read`; create a client secret. Paste both in the app.
    - Then connect each mailbox (**Connect a mailbox → Google Workspace / Microsoft 365**). Keep **Cold
      sending** off while it warms up (about 2 weeks).
-3. **MillionVerifier** API key.
+3. **Email checking**: nothing to do. The free built-in check runs by itself; a MillionVerifier key is optional.
 4. **Start the scheduler** (one tap). It sends, checks inboxes every 2 minutes, verifies emails and sends
    the 9 pm summary.
 5. **Claude Duet**: create the agent key and connect Duet (see `duet/README.md`).
