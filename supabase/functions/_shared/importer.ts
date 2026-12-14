@@ -238,14 +238,14 @@ export function normalizeStore(r: Row, gatheredBy: "agent" | "owner"): Row | str
     notes: s(r.notes, 4000),
     gathered_by: gatheredBy,
   };
-  if (r.legit_checks && typeof r.legit_checks === "object") {
-    const checks: Record<string, boolean> = {};
-    for (const k of CHECK_KEYS) {
-      const v = b((r.legit_checks as Row)[k]);
-      if (v !== null) checks[k] = v;
-    }
-    out.legit_checks = checks;
+  // The six legit checks: an object (connector), or one column each in a CSV (website_store, … or check_website_store, …).
+  const given = r.legit_checks && typeof r.legit_checks === "object" ? r.legit_checks as Row : null;
+  const checks: Record<string, boolean> = {};
+  for (const k of CHECK_KEYS) {
+    const v = b(given ? given[k] : r[k] ?? r[`check_${k}`]);
+    if (v !== null) checks[k] = v;
   }
+  if (given || Object.keys(checks).length) out.legit_checks = checks;
   if (r.batch_date) out.batch_date = isoDate(r.batch_date);
   // Drop empty values so a merge never blanks an existing field.
   for (const k of Object.keys(out)) {

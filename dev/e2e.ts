@@ -144,6 +144,14 @@ const susp = suspicious.data?.find?.((s: any) => s.name === "Kundan Kraft Boutiq
 check("partly verified store is suspicious", !!susp || suspicious.data?.length >= 1, suspicious.text);
 const rs = await tool("research_summary");
 check("research_summary works", !rs.isError && typeof rs.data === "object", rs.text);
+// The owner's CSV import: the six checks as plain yes/no columns, WhatsApp listed on a mobile number.
+const csvImport = await app("import_stores", { source: "other", rows: [{
+  name: "Rangoli Silver House", city: "Pune", country: "India", website: "https://rangoli.example.in", phone: "98220 11223",
+  whatsapp_status: "listed", whatsapp_source_url: "https://rangoli.example.in/contact", sells_silver: "yes", store_type: "silver_jewellery_store",
+  website_store: "yes", listing_address: "yes", instagram_active: "no", jewellery_retailer: "yes", contact_official: "yes", not_manufacturer: "yes",
+}] });
+const csvStore = await sb.from("stores").select("legit_status, legit_score, research_status, ready_whatsapp").eq("name", "Rangoli Silver House").single();
+check("CSV checks as columns: verified store is legit and WhatsApp-ready", csvImport.status === 200 && csvStore.data?.legit_status === "legit" && csvStore.data?.legit_score === 80 && csvStore.data?.ready_whatsapp === true && csvStore.data?.research_status === "completed", { imp: csvImport.body, store: csvStore.data });
 if (susp) {
   const pushSusp = await tool("push_stores_to_outreach", { store_ids: [susp.id] });
   check("suspicious store is NOT pushed by the agent", pushSusp.isError || (pushSusp.data?.pushed ?? 0) === 0, pushSusp.text);
