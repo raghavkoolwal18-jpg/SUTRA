@@ -63,7 +63,7 @@ Paste this to Duet once (edit the times if you like):
 > - **9:30 am**: get_summary. Go through every conversation that needs action: classify each reply and write
 >   a draft for each one that needs an answer. Show me all drafts in one message, numbered, with the store,
 >   what they said and your draft. Send only the ones I approve, exactly as I approve them.
-> - **10 am to 6 pm**: research stores for outreach (stores_todo first, then new ones): 60 completed a day,
+> - **10 am to 6 pm**: research stores for outreach (stores_todo first, then new ones): at least 100 completed a day,
 >   65% India and 35% international, jewellery retailers only, every check backed by evidence. Leave
 >   suspicious stores for me.
 > - **11 am and 4 pm**: work the Instagram DM queue from @sutra.jewelry in your browser. Send each DM by

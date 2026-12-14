@@ -110,7 +110,7 @@ export const DEFAULT_SETTINGS: Settings = {
   google_oauth: { client_id: "" },
   microsoft_oauth: { client_id: "", tenant: "common" },
   email_capture_unknown: false,
-  research_target_completed: 60,
+  research_target_completed: 100,
   vapid_public_key: "",
   agent_send_mode: "chat",
   agent_can_enroll_running: false,

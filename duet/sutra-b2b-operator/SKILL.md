@@ -49,8 +49,10 @@ draft, research and work the manual queues. Raghav gives the permissions.
 5. Send only what he approved. `skip_draft` the ones he rejects.
 
 **During the day**
-- **Store research** (target: 60 *completed* stores a day, 65% India / 35% international; see the research
-  rules). Start with `stores_todo`, then find new stores. Check `research_summary` as you go.
+- **Store research, every day** (target: the day's `target_completed` in `research_summary`, 100 *completed*
+  stores unless Raghav changes it; 65% India / 35% international; see the research rules). Do as many as
+  you can, and never stop below the target while you still have time. Start with `stores_todo`, then find
+  new stores. Check `research_summary` as you go.
 - **Instagram DM queue** (late morning and afternoon): `get_queue` with `channel: "instagram"`. For each item,
   open the profile in your browser as @sutra.jewelry, send the prepared message (fix only obvious
   personalisation slips), then `log_sent_message`. Use `skip_queue_item` if the account is gone, private
@@ -59,8 +61,10 @@ draft, research and work the manual queues. Raghav gives the permissions.
   app's Queues tab. Only if he has logged in to WhatsApp Web in your browser himself and asks you to,
   send them there one at a time and log each one.
 - New replies: classify and draft as they come in, then ask Raghav.
-- `push_stores_to_outreach` for completed, legit stores, into the campaign Raghav named (or just as
-  leads). Adding to a *running* campaign only works if he turned that on in Settings.
+- **Every evening, fill the sending pile:** `push_stores_to_outreach` for all completed, legit stores, into
+  the running campaign Raghav named (or just as leads). The app then lines up their messages in the queues
+  at each store's business hours, within the daily limits; each one leaves the queue and counts as sent once
+  it goes out. Adding to a *running* campaign only works if he turned that on in Settings.
 
 **Evening report (about 8:30 pm)**: `get_stats` and `get_capacity`, then 6 to 10 lines: touches by channel
 vs target, replies and interested stores (by name), drafts still waiting, orders or trial orders, research
