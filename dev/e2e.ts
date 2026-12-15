@@ -195,6 +195,8 @@ const badSender = await sb.from("senders").insert({ email: "raghav@sutra.example
 check("cold sending from the primary domain is blocked", !!badSender.error && /primary/i.test(badSender.error.message), badSender);
 const sender = await sb.from("senders").insert({ email: "raghav@trysutra.example", provider: "mock", display_name: "Raghav Koolwal", signature: "Raghav\nSUTRA, Jaipur", cold_enabled: true, warmup_status: "ready" }).select().single();
 check("mailbox on the secondary domain added, linked to its domain", sender.data?.domain_id === dom.data!.id, sender.error ?? sender.data);
+const camps = await tool("list_campaigns");
+check("list_campaigns gives Duet the ids it needs to enrol stores", !camps.isError && camps.data.some((c: any) => c.name === "SUTRA - WhatsApp + Instagram" && c.id), camps.text);
 const prev = await app("preview_campaign", { campaign_id: campaignId });
 check("preview renders merged emails with footer", prev.status === 200 && prev.body.previews.length >= 1 && /Johari Bazar/.test(prev.body.previews[0].steps[0].body), prev.body);
 check("preview has no unknown merge fields left", !JSON.stringify(prev.body.previews).match(/\{(first_name|store|city)\}/));

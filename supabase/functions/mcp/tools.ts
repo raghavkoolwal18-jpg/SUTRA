@@ -301,8 +301,14 @@ export const TOOLS: Tool[] = [
     run: (a) => core.patchStore(String(a.store_id), (a.fields ?? {}) as Args, "agent"),
   },
   {
+    name: "list_campaigns", title: "List campaigns", annotations: READ,
+    description: "Every campaign with its id, name, status and counts. Use it to get the campaign_id for push_stores_to_outreach.",
+    inputSchema: obj({}, []),
+    run: () => core.listCampaigns(),
+  },
+  {
     name: "push_stores_to_outreach", title: "Move stores to outreach", annotations: WRITE,
-    description: "Turn completed, legit stores into leads (suspicious stores never move). Optionally add them to a campaign: a draft campaign starts only when the owner launches it.",
+    description: "Turn completed, legit stores into leads (suspicious stores never move). Optionally add them to a campaign (list_campaigns gives the id; stores already pushed are enrolled too): a draft campaign starts only when the owner launches it.",
     inputSchema: obj({ store_ids: { type: "array", items: { type: "string" }, maxItems: 500 }, campaign_id: { type: "string" } }, ["store_ids"]),
     run: (a) => core.pushStores(a.store_ids, s(a.campaign_id) ?? null, "agent"),
   },

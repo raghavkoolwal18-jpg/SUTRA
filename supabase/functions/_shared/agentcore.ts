@@ -314,6 +314,13 @@ export async function skipDraft(draftId: string, actor: Actor): Promise<Row> {
 // Campaigns (agent creates drafts only; the owner launches)
 // ---------------------------------------------------------------------------
 
+/** The campaigns, so the agent can name one when pushing stores (campaign_overview adds the counts). */
+export async function listCampaigns(): Promise<Row[]> {
+  return await must<Row[]>(
+    db().from("campaign_overview").select("id, name, status, enrolled, sent, replied, created_at").order("created_at", { ascending: false }).limit(50),
+  );
+}
+
 export async function createCampaign(p: { name: string; segment_filter?: Row; sender_ids?: string[]; steps?: StepInput[]; notes?: string }, actor: Actor): Promise<Row> {
   if (!p.name?.trim()) throw new HttpError(400, "name is required");
   const steps = (p.steps?.length ? p.steps : DEFAULT_STEPS).map((s, i) => ({ ...s, step_no: s.step_no ?? i + 1 }));
