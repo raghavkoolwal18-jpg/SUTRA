@@ -72,7 +72,7 @@ export default function Dashboard() {
                 <div className="mt-1 text-5xl font-semibold leading-none tracking-tight">{num(todayTotal)}</div>
                 <div className="mt-2"><Progress value={todayTotal} max={target} /></div>
                 <div className="mt-3 grid grid-cols-3 gap-2 text-xs">
-                  {(["email", "whatsapp", "instagram"] as const).map((c) => (
+                  {(["email", "whatsapp", "instagram"] as const).filter((c) => c !== "instagram" || (status.data?.settings?.dm_daily_cap ?? 0) > 0).map((c) => (
                     <div key={c} className="flex items-center gap-1.5">
                       <ChannelIcon channel={c} />
                       <span className="font-medium">{num(s.today[c])}</span>

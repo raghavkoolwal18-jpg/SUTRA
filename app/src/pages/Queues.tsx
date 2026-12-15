@@ -6,6 +6,7 @@ import { api } from "../lib/api";
 import { q, supabase } from "../lib/supabase";
 import type { Draft } from "../lib/types";
 import { ago, CHANNEL_LABEL, errorText, flag, place } from "../lib/format";
+import { useStatus } from "../lib/hooks";
 import { Page, PageHeader } from "../components/Layout";
 import { Badge, Button, Card, ChannelIcon, CopyButton, Empty, Loading, Progress, Segmented, useToast, Instagram } from "../components/ui";
 
@@ -17,7 +18,10 @@ interface QueueItem {
 interface Queue { paused_until: string | null; cap: number; sent_today: number; items: QueueItem[] }
 
 export default function Queues() {
-  const [tab, setTab] = useState<Tab>("instagram");
+  const status = useStatus();
+  // Instagram is off while its daily cap is zero: hide the DM queue rather than offer a dead tab.
+  const igOn = (status.data?.settings?.dm_daily_cap ?? 0) > 0;
+  const [tab, setTab] = useState<Tab>("whatsapp");
   const counts = useQuery({
     queryKey: ["drafts", "count"],
     queryFn: async () => (await supabase.from("drafts").select("id", { count: "exact", head: true }).eq("status", "waiting")).count ?? 0,
@@ -27,9 +31,9 @@ export default function Queues() {
       <PageHeader title="Queues" sub="Messages that need a human touch" />
       <Page className="space-y-4">
         <Segmented<Tab> value={tab} onChange={setTab} options={[
-          { value: "instagram", label: <span className="inline-flex items-center gap-1.5"><Instagram className="size-4" />DMs</span> },
-          { value: "whatsapp", label: <span className="inline-flex items-center gap-1.5"><MessageCircle className="size-4" />WhatsApp</span> },
-          { value: "approvals", label: <span className="inline-flex items-center gap-1.5"><ThumbsUp className="size-4" />Approvals</span>, count: counts.data },
+          ...(igOn ? [{ value: "instagram" as Tab, label: <span className="inline-flex items-center gap-1.5"><Instagram className="size-4" />DMs</span> }] : []),
+          { value: "whatsapp" as Tab, label: <span className="inline-flex items-center gap-1.5"><MessageCircle className="size-4" />WhatsApp</span> },
+          { value: "approvals" as Tab, label: <span className="inline-flex items-center gap-1.5"><ThumbsUp className="size-4" />Approvals</span>, count: counts.data },
         ]} />
         {tab === "approvals" ? <Approvals /> : <ManualQueue channel={tab} />}
       </Page>

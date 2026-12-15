@@ -66,7 +66,7 @@ export default function Settings() {
         <Domains />
         <Mailboxes st={st} />
         <WhatsApp st={st} />
-        <InstagramSection st={st} />
+        {(st.settings.dm_daily_cap ?? 0) > 0 && <InstagramSection st={st} />}
         <Notifications st={st} />
         <Verifier st={st} />
         <Content st={st} />
