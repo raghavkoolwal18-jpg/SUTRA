@@ -220,6 +220,29 @@ function netlifyFiles() {
   return { redirects: r, headers: h };
 }
 
+/** Cloudflare Pages: create the project the first time, then upload the built site. */
+async function publishCloudflare(project) {
+  const files = netlifyFiles();
+  writeFileSync("app/dist/_redirects", files.redirects);
+  writeFileSync("app/dist/_headers", files.headers);
+  const run = (args, allowFail = false) => {
+    try {
+      execFileSync("npx", ["--yes", "wrangler@4", ...args], { stdio: "inherit", env: process.env });
+      return true;
+    } catch (e) {
+      if (allowFail) return false;
+      throw e;
+    }
+  };
+  // Creating a project that already exists fails; that is fine.
+  run(["pages", "project", "create", project, "--production-branch", "main"], true);
+  try {
+    run(["pages", "deploy", "app/dist", "--project-name", project, "--branch", "main", "--commit-dirty", "true"]);
+  } catch {
+    fail("Cloudflare Pages refused the upload. Check that CLOUDFLARE_API_TOKEN has the Cloudflare Pages: Edit permission and that CLOUDFLARE_ACCOUNT_ID is right.");
+  }
+}
+
 async function publish(site) {
   const files = netlifyFiles();
   writeFileSync("app/dist/_redirects", files.redirects);
@@ -258,8 +281,14 @@ async function main() {
   deployFunctions(ref);
 
   const siteChanged = (process.env.SITE_CHANGED ?? "yes") !== "no";
-  const site = await findOrCreateSite(ref);
-  const appUrl = (site.ssl_url || site.url || `https://${site.name}.netlify.app`).replace(/^http:/, "https:").replace(/\/$/, "");
+  // Cloudflare Pages when its two secrets are set, otherwise Netlify.
+  const onCloudflare = !!(process.env.CLOUDFLARE_API_TOKEN && process.env.CLOUDFLARE_ACCOUNT_ID);
+  const cfProject = (process.env.CLOUDFLARE_PROJECT ?? "sutra-b2b").trim();
+  const site = onCloudflare ? null : await findOrCreateSite(ref);
+  const appUrl = onCloudflare
+    ? `https://${cfProject}.pages.dev`
+    : (site.ssl_url || site.url || `https://${site.name}.netlify.app`).replace(/^http:/, "https:").replace(/\/$/, "");
+  notice("Hosting", onCloudflare ? `Cloudflare Pages (${cfProject})` : "Netlify");
 
   // The app's own address: allowed origin for the functions, sign-in redirects, links in notifications.
   await sql(ref, `insert into public.settings (key, value) values ('app_url', to_jsonb(${quote(appUrl)}::text))
@@ -274,7 +303,8 @@ on conflict (key) do update set value = excluded.value, updated_at = now()`);
     const env = { ...process.env, VITE_SUPABASE_URL: supabaseUrl, VITE_SUPABASE_ANON_KEY: keys.pub };
     execFileSync("npm", ["ci", "--no-audit", "--no-fund"], { cwd: "app", stdio: "inherit", env });
     execFileSync("npm", ["run", "build"], { cwd: "app", stdio: "inherit", env });
-    await publish(site);
+    if (onCloudflare) await publishCloudflare(cfProject);
+    else await publish(site);
   } else {
     console.log("The site did not change: keeping the published build (saves Netlify credits)");
   }
@@ -288,7 +318,7 @@ on conflict (key) do update set value = excluded.value, updated_at = now()`);
   const hasOwner = (owner?.[0]?.n ?? 0) > 0;
   notice("App link", appUrl);
   notice("Sign-in", hasOwner ? "The owner account exists: sign in with it." : "No account yet: Supabase dashboard → Authentication → Users → Add user → Create new user (your email and a password, Auto Confirm on).");
-  summary(`## Deployed\n\n- Site: ${siteChanged ? "rebuilt and republished" : "unchanged, not republished"}\n- App: ${appUrl}\n- Supabase project: ${project.name} (${project.region})\n- Owner account: ${hasOwner ? "exists" : "not created yet"}`);
+  summary(`## Deployed\n\n- Hosting: ${onCloudflare ? "Cloudflare Pages" : "Netlify"}\n- Site: ${siteChanged ? "rebuilt and republished" : "unchanged, not republished"}\n- App: ${appUrl}\n- Supabase project: ${project.name} (${project.region})\n- Owner account: ${hasOwner ? "exists" : "not created yet"}`);
 }
 
 main().catch((e) => fail(e.message));
