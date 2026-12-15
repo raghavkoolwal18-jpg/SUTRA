@@ -85,6 +85,8 @@ where m.enrollment_id = e.id and e.campaign_id = c.id
   and c.name in ('SUTRA - WhatsApp + Instagram', 'SUTRA - Email')
   and m.direction = 'out' and m.status = 'queued';
 
+-- NOTE: this rewind matched nothing, because cancelling a message advances the enrolment and that
+-- stamps first_sent_at. 20261215000019_rewind_fix.sql rewinds by what was actually delivered instead.
 update public.enrollments e
 set current_step = 0, next_step_no = 1, next_due_at = now()
 from public.campaigns c
