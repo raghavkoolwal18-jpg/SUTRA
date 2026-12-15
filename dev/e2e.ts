@@ -271,6 +271,10 @@ const anonPrev = await app("preview_campaign", { campaign_id: campaignId });
 const greetings = (anonPrev.body?.previews ?? []).flatMap((p: any) => p.steps.map((st: any) => st.body));
 check("no message greets a store with 'Hi there'", greetings.length > 0 && !greetings.some((b: string) => /\b(Hi|Hello|Namaste) there\b/.test(b)), greetings.slice(0, 2));
 
+const report = await app("run_job", { job: "daily-summary" });
+const reportText = String(report.body?.text ?? "");
+check("the daily report covers follow-ups and what is waiting", report.status === 200 && /first messages, \d+ follow-ups/.test(reportText) && /Follow-ups due tomorrow/.test(reportText), reportText || report.body);
+
 const maint = await app("run_job", { job: "maintenance" });
 check("maintenance reports the weekly cap ramp", maint.status === 200 && !!maint.body?.cap_ramp, maint.body?.cap_ramp ?? maint.body);
 

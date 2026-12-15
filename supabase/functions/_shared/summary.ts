@@ -22,6 +22,38 @@ export async function dailySummary(): Promise<string> {
     `Waiting for you: ${stats.cards.drafts_waiting} drafts, ${stats.cards.waiting_action} threads`,
     `Research: ${stats.research.completed_today}/${stats.research.target_completed} stores completed, ${stats.research.waiting_to_contact} ready to contact`,
   ];
+
+  // Follow-ups: each store keeps its own schedule, counted from its own first message, so say what
+  // went out today as a follow-up and what is due over the next days.
+  const istStart = (daysAhead: number) => {
+    const d = new Date(Date.now() + 5.5 * 3600_000);
+    d.setUTCHours(0, 0, 0, 0);
+    return new Date(d.getTime() + daysAhead * 86400_000 - 5.5 * 3600_000).toISOString();
+  };
+  const sentToday = await must<{ step_no: number | null }[]>(
+    db().from("messages").select("step_no").eq("direction", "out").in("status", ["sent", "delivered", "read"]).gte("sent_at", istStart(0)),
+  );
+  const firsts = sentToday.filter((m) => (m.step_no ?? 1) === 1).length;
+  const follows = sentToday.length - firsts;
+  const dueRange = async (from: number, to: number) => {
+    const rows = await must<{ id: string }[]>(
+      db().from("enrollments").select("id").eq("status", "active").gt("next_step_no", 1)
+        .gte("next_due_at", istStart(from)).lt("next_due_at", istStart(to)),
+    );
+    return rows.length;
+  };
+  const [tomorrow, week] = await Promise.all([dueRange(1, 2), dueRange(1, 8)]);
+  const waiting = await must<{ channel: string }[]>(
+    db().from("messages").select("channel").eq("status", "queued").eq("is_manual", true),
+  );
+  lines.push(
+    `Sent today: ${firsts} first messages, ${follows} follow-ups`,
+    `Follow-ups due tomorrow: ${tomorrow} (next 7 days: ${week})`,
+  );
+  if (waiting.length) {
+    const wa = waiting.filter((m) => m.channel === "whatsapp").length;
+    lines.push(`Still waiting to send: ${wa} WhatsApp, ${waiting.length - wa} Instagram`);
+  }
   const body = lines.join("\n");
   await notify({ type: "daily_summary", title: "SUTRA · today", body, url: "/" });
   return body;
