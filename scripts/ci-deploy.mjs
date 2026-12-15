@@ -61,7 +61,7 @@ const quote = (s) => `'${String(s).replace(/'/g, "''")}'`;
 // ---------------------------------------------------------------------------
 
 async function findProject() {
-  const wanted = (process.env.SUPABASE_PROJECT_REF ?? "").trim();
+  const wanted = (process.env.SUPABASE_PROJECT_REF || "").trim();
   let projects;
   try {
     projects = await sb("/projects");
@@ -181,7 +181,7 @@ function deployFunctions(ref) {
 // ---------------------------------------------------------------------------
 
 async function findOrCreateSite(ref) {
-  const base = (process.env.NETLIFY_SITE_NAME ?? "").trim() || `sutra-b2b-${ref.slice(0, 6)}`;
+  const base = (process.env.NETLIFY_SITE_NAME || "").trim() || `sutra-b2b-${ref.slice(0, 6)}`;
   const sites = (await nl(`/sites?filter=all&per_page=100&name=${encodeURIComponent(base)}`)) ?? [];
   const found = sites.find((s) => s.name === base) ?? sites.find((s) => s.name.startsWith(`${base}-`));
   if (found) return found;
@@ -239,7 +239,7 @@ async function publishCloudflare(project) {
   try {
     run(["pages", "deploy", "app/dist", "--project-name", project, "--branch", "main", "--commit-dirty", "true"]);
   } catch {
-    fail("Cloudflare Pages refused the upload. Check that CLOUDFLARE_API_TOKEN has the Cloudflare Pages: Edit permission and that CLOUDFLARE_ACCOUNT_ID is right.");
+    fail(`Cloudflare Pages refused the upload of project "${project}" (see the wrangler error above). If it mentions authentication, check that CLOUDFLARE_API_TOKEN has the Cloudflare Pages: Edit permission and that CLOUDFLARE_ACCOUNT_ID is right.`);
   }
 }
 
@@ -283,7 +283,8 @@ async function main() {
   const siteChanged = (process.env.SITE_CHANGED ?? "yes") !== "no";
   // Cloudflare Pages when its two secrets are set, otherwise Netlify.
   const onCloudflare = !!(process.env.CLOUDFLARE_API_TOKEN && process.env.CLOUDFLARE_ACCOUNT_ID);
-  const cfProject = (process.env.CLOUDFLARE_PROJECT ?? "sutra-b2b").trim();
+  // An unset GitHub variable arrives as "", not undefined, so ?? would keep the empty name.
+  const cfProject = (process.env.CLOUDFLARE_PROJECT || "sutra-b2b").trim();
   const site = onCloudflare ? null : await findOrCreateSite(ref);
   const appUrl = onCloudflare
     ? `https://${cfProject}.pages.dev`
