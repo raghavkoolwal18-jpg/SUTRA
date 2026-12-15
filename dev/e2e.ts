@@ -258,6 +258,19 @@ check("AI draft without a free key explains itself", gen.status === 409 && /Gemi
 
 // ---------------------------------------------------------------------------
 section("Unsubscribe and kill switch");
+// "Resume everything" must really resume: the owner's own channel pauses lift too.
+await app("pause", { scope: "channel", channel: "whatsapp", reason: "Paused by owner" });
+await app("pause", { scope: "all", reason: "Kill switch by owner" });
+const resumeAll = await app("resume", { scope: "all" });
+const afterResume = await app("status");
+check("'Resume everything' also lifts the owner's channel pauses", resumeAll.status === 200 && afterResume.body?.settings?.kill_switch === false && afterResume.body?.settings?.channel_paused?.whatsapp === false, { resume: resumeAll.body, paused: afterResume.body?.settings?.channel_paused });
+// A channel the agent paused for safety stays paused.
+await tool("pause_sending", { scope: "channel", channel: "instagram", reason: "Instagram warning" });
+await app("pause", { scope: "all", reason: "Kill switch by owner" });
+const resume2 = await app("resume", { scope: "all" });
+const after2 = await app("status");
+check("a channel Duet paused for safety stays paused", after2.body?.settings?.channel_paused?.instagram === true && (resume2.body?.still_paused ?? []).includes("instagram"), { resume: resume2.body, paused: after2.body?.settings?.channel_paused });
+await app("resume", { scope: "channel", channel: "instagram" });
 await sb.from("settings").upsert({ key: "mock_inbox", value: [{
   externalId: "in-2", threadKey: first.thread_key, rfcMessageId: "<reply-2@mail.test>", fromEmail: first.to_address, fromName: "Shop owner",
   subject: `Re: ${first.subject}`, text: "No thanks.", receivedAt: new Date().toISOString(), to: "raghav@trysutra.example",

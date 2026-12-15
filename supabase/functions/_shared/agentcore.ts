@@ -402,10 +402,23 @@ export async function resume(p: { scope: string; id?: string; channel?: string }
     case "dm_queue":
       await setSetting("dm_paused_until", null);
       break;
-    case "all":
+    case "all": {
       if (actor !== "owner") throw new HttpError(403, "Only the owner can turn the kill switch off");
       await setSetting("kill_switch", false);
-      break;
+      // "Resume everything" means everything: also lift channel pauses the owner set, so sending really
+      // restarts. A channel the agent or the system paused for safety stays paused and is reported back.
+      const by = (settings.channel_paused_by as Row | undefined) ?? {};
+      const next = { ...settings.channel_paused };
+      const kept: string[] = [];
+      for (const ch of ["email", "whatsapp", "instagram"] as const) {
+        if (!settings.channel_paused[ch]) continue;
+        if (by[ch] === "owner" || by[ch] === undefined) next[ch] = false;
+        else kept.push(ch);
+      }
+      await setSetting("channel_paused", next);
+      await logEvent("resumed", actor, { scope: "all", still_paused: kept });
+      return { ok: true, scope: "all", still_paused: kept };
+    }
     default:
       throw new HttpError(400, "scope must be sender, domain, channel, dm_queue or all");
   }
