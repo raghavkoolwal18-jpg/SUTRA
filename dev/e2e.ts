@@ -195,6 +195,9 @@ const badSender = await sb.from("senders").insert({ email: "raghav@sutra.example
 check("cold sending from the primary domain is blocked", !!badSender.error && /primary/i.test(badSender.error.message), badSender);
 const sender = await sb.from("senders").insert({ email: "raghav@trysutra.example", provider: "mock", display_name: "Raghav Koolwal", signature: "Raghav\nSUTRA, Jaipur", cold_enabled: true, warmup_status: "ready" }).select().single();
 check("mailbox on the secondary domain added, linked to its domain", sender.data?.domain_id === dom.data!.id, sender.error ?? sender.data);
+// Enrol a lead in the seeded WhatsApp/Instagram campaign so the re-queue migration path is exercised.
+const seededId = (await sb.from("campaigns").select("id").eq("name", "SUTRA - WhatsApp + Instagram").single()).data?.id;
+check("the seeded campaign exists for the re-queue path", !!seededId, seededId);
 const camps = await tool("list_campaigns");
 check("list_campaigns gives Duet the ids it needs to enrol stores", !camps.isError && camps.data.some((c: any) => c.name === "SUTRA - WhatsApp + Instagram" && c.id), camps.text);
 const prev = await app("preview_campaign", { campaign_id: campaignId });

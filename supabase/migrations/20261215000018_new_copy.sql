@@ -76,15 +76,19 @@ where c.id = s.campaign_id and c.name = 'SUTRA - Email' and s.step_no = 4;
 -- --------------------------------------------------------------------------
 -- Re-queue what is waiting, so it goes out in the new words
 -- --------------------------------------------------------------------------
-with cancelled as (
-  update public.messages m
-  set status = 'cancelled', error = 'Re-queued with the new wording'
-  from public.enrollments e, public.campaigns c
-  where m.enrollment_id = e.id and e.campaign_id = c.id
-    and c.name in ('SUTRA - WhatsApp + Instagram', 'SUTRA - Email')
-    and m.direction = 'out' and m.status = 'queued'
-  returning e.id as enrollment_id
-)
+-- Two statements, not one: cancelling a message fires a trigger that updates its enrolment, so
+-- rewinding enrolments in the same command hits "tuple to be updated was already modified".
+update public.messages m
+set status = 'cancelled', error = 'Re-queued with the new wording'
+from public.enrollments e, public.campaigns c
+where m.enrollment_id = e.id and e.campaign_id = c.id
+  and c.name in ('SUTRA - WhatsApp + Instagram', 'SUTRA - Email')
+  and m.direction = 'out' and m.status = 'queued';
+
 update public.enrollments e
 set current_step = 0, next_step_no = 1, next_due_at = now()
-where e.id in (select enrollment_id from cancelled) and e.status = 'active';
+from public.campaigns c
+where c.id = e.campaign_id
+  and c.name in ('SUTRA - WhatsApp + Instagram', 'SUTRA - Email')
+  and e.status = 'active'
+  and e.first_sent_at is null;
