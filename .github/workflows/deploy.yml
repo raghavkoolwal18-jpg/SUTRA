@@ -40,7 +40,11 @@ jobs:
             echo "::error title=Missing secrets::Add$missing under Settings → Secrets and variables → Actions."
             exit 1
           fi
+      # Full history: the "did the site change?" check below compares against the previous commit,
+      # and a shallow clone does not contain it, so every push looked like a site change.
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -57,11 +61,15 @@ jobs:
         run: |
           if [ "${{ github.event_name }}" != "push" ]; then
             echo "changed=yes" >> "$GITHUB_OUTPUT"
-          elif git diff --quiet "${{ github.event.before }}" "${{ github.sha }}" -- app netlify.toml 2>/dev/null; then
+          elif ! git cat-file -e "${{ github.event.before }}^{commit}" 2>/dev/null; then
+            echo "Previous commit not in the clone; rebuilding to be safe."
+            echo "changed=yes" >> "$GITHUB_OUTPUT"
+          elif git diff --quiet "${{ github.event.before }}" "${{ github.sha }}" -- app netlify.toml; then
             echo "changed=no" >> "$GITHUB_OUTPUT"
           else
             echo "changed=yes" >> "$GITHUB_OUTPUT"
           fi
+          cat "$GITHUB_OUTPUT"
       - name: Deploy
         run: node scripts/ci-deploy.mjs
         env:
