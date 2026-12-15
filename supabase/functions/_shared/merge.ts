@@ -18,12 +18,16 @@ export const MERGE_FIELDS = [
   "sender_name", "sender_first_name", "wholesale_link",
 ] as const;
 
-/** First name from "Priya Sharma" / "Mrs. Priya" / "priya@" style values; "there" if unknown. */
+/**
+ * First name from "Priya Sharma" / "Mrs. Priya" / "priya@" style values; empty when unknown.
+ * Empty is deliberate: most store listings have no contact person, and "Hi there" reads like bulk mail.
+ * tidy() then closes the gap, so "{Hi|Hello} {first_name}!" becomes "Hello!" rather than "Hello there!".
+ */
 export function firstName(contact: string | null | undefined): string {
-  if (!contact) return "there";
+  if (!contact) return "";
   const cleaned = contact.replace(/^(mr|mrs|ms|miss|dr|shri|smt)\.?\s+/i, "").trim();
   const first = cleaned.split(/[\s,]+/)[0] ?? "";
-  if (!first || first.includes("@") || first.length < 2 || /\d/.test(first)) return "there";
+  if (!first || first.includes("@") || first.length < 2 || /\d/.test(first)) return "";
   return first.charAt(0).toUpperCase() + first.slice(1);
 }
 
@@ -63,13 +67,17 @@ export function render(template: string | null | undefined, ctx: MergeContext, r
   return tidy(out);
 }
 
-/** Collapse blank lines left by empty merge fields and trim spaces. */
+/** Collapse blank lines and punctuation left behind by an empty merge field, and trim spaces. */
 export function tidy(text: string): string {
   return text
     .replace(/[ \t]+\n/g, "\n")
     .replace(/\n{3,}/g, "\n\n")
     .replace(/ {2,}/g, " ")
-    .replace(/ ([,.!?])/g, "$1")
+    .replace(/ ([,.!?:;])/g, "$1")
+    // "Thank you, !" -> "Thank you!"
+    .replace(/,\s*([.!?])/g, "$1")
+    // A line left starting with punctuation ("​, one more idea") starts at its first word instead.
+    .replace(/^[ \t]*[,;:]+[ \t]*(\p{L})/gmu, (_m, c: string) => c.toUpperCase())
     .trim();
 }
 

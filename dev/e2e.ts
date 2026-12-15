@@ -260,6 +260,14 @@ check("AI draft without a free key explains itself", gen.status === 409 && /Gemi
 
 // ---------------------------------------------------------------------------
 // The weekly WhatsApp/Instagram cap ramp is wired into the hourly maintenance job.
+// A store with no contact person must not be greeted "Hi there" (a bulk-mail tell).
+const noContact = await app("import_leads", { rows: [{ store_name: "No Contact Jewels", city: "Surat", region: "india", instagram_handle: "nocontactjewels" }] });
+const anonLead = await sb.from("leads").select("id, contact_name").eq("store_name", "No Contact Jewels").single();
+check("a lead with no contact name imports", noContact.status === 200 && !anonLead.data?.contact_name, noContact.body);
+const anonPrev = await app("preview_campaign", { campaign_id: campaignId });
+const greetings = (anonPrev.body?.previews ?? []).flatMap((p: any) => p.steps.map((st: any) => st.body));
+check("no message greets a store with 'Hi there'", greetings.length > 0 && !greetings.some((b: string) => /\b(Hi|Hello|Namaste) there\b/.test(b)), greetings.slice(0, 2));
+
 const maint = await app("run_job", { job: "maintenance" });
 check("maintenance reports the weekly cap ramp", maint.status === 200 && !!maint.body?.cap_ramp, maint.body?.cap_ramp ?? maint.body);
 
