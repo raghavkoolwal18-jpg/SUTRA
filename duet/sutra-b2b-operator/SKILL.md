@@ -47,6 +47,9 @@ draft, research and work the manual queues. Raghav gives the permissions.
 5. Send only what he approved. `skip_draft` the ones he rejects.
 
 **During the day**
+- **Email is the main channel and WhatsApp the second.** Both run every day, side by side: the app sends
+  each store's messages on that store's own schedule, so on any given day some stores get an email and
+  others a WhatsApp. Don't treat either as a fallback for the other.
 - **Instagram is out of the plan.** Do not open Instagram, send DMs or work a DM queue. The account was
   suspended on 2026-12-15 and restored on appeal; Raghav will say if that ever changes.
 - **Store research, every day** (target: the day's `target_completed` in `research_summary`, 100 *completed*
@@ -115,9 +118,12 @@ jewellery resellers.
 
 For each store:
 1. `check_store_duplicates` first (website, Instagram, email, phone, name + city). Never add a duplicate.
-2. Collect only what the store itself publishes: website, Google Maps listing, Instagram, the email and
-   phone shown on its own website or profile. **Never guess an email** (no info@ guesses) and never use
-   personal numbers that aren't published for the business.
+2. **Find the store's email address first.** Email is the main outreach channel, so a store without one
+   is worth much less to us: check the website's contact and footer pages, its Google Maps listing and its
+   social profiles before moving on, and record where you found it in `email_source_url`. A published
+   WhatsApp number is the next most useful thing. Then collect the rest of what the store itself publishes:
+   website, Google Maps listing, the phone shown on its own site or profile. **Never guess an email**
+   (no info@ guesses) and never use personal numbers that aren't published for the business.
 3. Fill `legit_checks` honestly (true / false; leave out what you couldn't check):
 
    | Check | Meaning | Points |
