@@ -274,6 +274,14 @@ check("no message greets a store with 'Hi there'", greetings.length > 0 && !gree
 const maint = await app("run_job", { job: "maintenance" });
 check("maintenance reports the weekly cap ramp", maint.status === 200 && !!maint.body?.cap_ramp, maint.body?.cap_ramp ?? maint.body);
 
+// A chat message nobody sends must warn the owner before it is dropped, not vanish quietly.
+const oldQueued = await sb.from("messages").select("id").eq("direction", "out").limit(1);
+check("there is an outbound message to age for the queue-warning check", !!oldQueued.data?.[0], oldQueued.data);
+await sb.from("messages").update({ status: "queued", is_manual: true, scheduled_for: new Date(Date.now() - 2.5 * 86400_000).toISOString() }).eq("id", oldQueued.data![0].id);
+await sb.from("settings").upsert({ key: "last_queue_warning", value: "1970-01-01" });
+const warn = await app("run_job", { job: "maintenance" });
+check("the owner is warned before a waiting chat message is dropped", (warn.body?.queue_warning?.aging ?? 0) >= 1, warn.body?.queue_warning ?? warn.body);
+
 section("Unsubscribe and kill switch");
 // "Resume everything" must really resume: the owner's own channel pauses lift too.
 await app("pause", { scope: "channel", channel: "whatsapp", reason: "Paused by owner" });

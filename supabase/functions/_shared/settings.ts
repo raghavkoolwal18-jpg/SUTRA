@@ -65,6 +65,8 @@ export interface Settings {
   channel_paused_by?: Record<string, string>;
   google_sheet_id?: string;
   last_suspicious_alert?: string;
+  /** The day the owner was last warned that chat messages are waiting unsent (one warning a day). */
+  last_queue_warning?: string;
   wa_next_send_at?: string;
   [key: string]: unknown;
 }

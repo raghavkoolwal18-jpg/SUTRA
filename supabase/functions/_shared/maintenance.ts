@@ -49,6 +49,26 @@ export async function maintenance(): Promise<Record<string, unknown>> {
   );
   out.manual_expired = expired.length;
 
+  // A WhatsApp message or DM only goes out when a person or Duet sends it. If nobody works the queue the
+  // message is dropped above and the store never hears the follow-up, so warn while there is still time.
+  // One warning a day, and one more if any were actually lost.
+  const warnAt = new Date(Date.now() - Math.max(1, settings.manual_queue_expiry_days - 1) * 86400_000).toISOString();
+  const aging = await must<{ id: string; channel: string }[]>(
+    db().from("messages").select("id, channel").eq("status", "queued").eq("is_manual", true).lt("scheduled_for", warnAt),
+  );
+  const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());
+  if ((aging.length || expired.length) && settings.last_queue_warning !== today) {
+    await setSetting("last_queue_warning", today);
+    const lost = expired.length ? ` ${expired.length} ${expired.length === 1 ? "was" : "were"} dropped today because nobody sent ${expired.length === 1 ? "it" : "them"}.` : "";
+    await notify({
+      type: "auto_pause",
+      title: aging.length ? `${aging.length} message${aging.length === 1 ? "" : "s"} waiting to be sent` : "Queued messages were dropped",
+      body: `${aging.length ? `${aging.length} WhatsApp/Instagram message${aging.length === 1 ? "" : "s"} will be dropped within a day unless sent. Open Queues, or ask Duet to work the queue.` : ""}${lost}`.trim(),
+      url: "/queues",
+    });
+    out.queue_warning = { aging: aging.length, expired: expired.length };
+  }
+
   // Follow-ups whose mailbox has been paused or disconnected for 5+ days are skipped.
   const stuckBefore = new Date(Date.now() - 5 * 86400_000).toISOString();
   const deadSenders = await must<{ id: string }[]>(
