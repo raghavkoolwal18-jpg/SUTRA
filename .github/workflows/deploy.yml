@@ -50,5 +50,19 @@ jobs:
       - uses: supabase/setup-cli@v1
         with:
           version: 3.6.0
+      # Only rebuild and republish the site when the site itself changed. A backend-only push still
+      # updates Supabase, but leaves the published site alone, which saves Netlify build credits.
+      - name: Did the site change?
+        id: site
+        run: |
+          if [ "${{ github.event_name }}" != "push" ]; then
+            echo "changed=yes" >> "$GITHUB_OUTPUT"
+          elif git diff --quiet "${{ github.event.before }}" "${{ github.sha }}" -- app netlify.toml 2>/dev/null; then
+            echo "changed=no" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=yes" >> "$GITHUB_OUTPUT"
+          fi
       - name: Deploy
         run: node scripts/ci-deploy.mjs
+        env:
+          SITE_CHANGED: ${{ steps.site.outputs.changed }}
