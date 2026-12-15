@@ -1,10 +1,41 @@
 // Hourly housekeeping: expire old manual queue items, unstick follow-ups, refresh WhatsApp status.
 import { db, must } from "./db.ts";
 import { logEvent } from "./events.ts";
-import { getSettings } from "./settings.ts";
+import { notify } from "./notify.ts";
+import { getSettings, setSetting, type Settings } from "./settings.ts";
 import { suspiciousStoresAlert } from "./summary.ts";
 import { refreshPhoneStatus } from "./whatsapp.ts";
 import { MOCK_PROVIDERS } from "./env.ts";
+
+/** Today's date and weekday in India, which is where the sending day is measured. */
+function istDay(now = new Date()): { date: string; weekday: string } {
+  const f = (opts: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", ...opts }).format(now);
+  return { date: f({ year: "numeric", month: "2-digit", day: "2-digit" }), weekday: f({ weekday: "short" }) };
+}
+
+/**
+ * Every Monday, raise the WhatsApp and Instagram daily caps by one step, up to their ceiling, so the
+ * new number and the new Instagram account warm up by themselves. Owner edits in Settings are kept:
+ * the next Monday carries on from whatever the cap says then. Email ramps per mailbox instead.
+ */
+async function rampCaps(settings: Settings): Promise<Record<string, unknown>> {
+  const cfg = settings.cap_ramp;
+  const { date, weekday } = istDay();
+  if (!cfg?.enabled || weekday !== "Mon" || cfg.last_run === date) return { ran: false };
+  const wa = Math.min(cfg.max_whatsapp, settings.wa_daily_cap + cfg.step);
+  const dm = Math.min(cfg.max_instagram, settings.dm_daily_cap + cfg.step);
+  await setSetting("cap_ramp", { ...cfg, last_run: date });
+  if (wa === settings.wa_daily_cap && dm === settings.dm_daily_cap) return { ran: true, at_ceiling: true };
+  if (wa !== settings.wa_daily_cap) await setSetting("wa_daily_cap", wa);
+  if (dm !== settings.dm_daily_cap) await setSetting("dm_daily_cap", dm);
+  await notify({
+    type: "auto_pause",
+    title: "Weekly limits raised",
+    body: `WhatsApp is now ${wa} a day and Instagram ${dm} a day. If either account shows a warning, lower them in Settings.`,
+    url: "/settings#limits",
+  });
+  return { ran: true, whatsapp: wa, instagram: dm };
+}
 
 export async function maintenance(): Promise<Record<string, unknown>> {
   const settings = await getSettings();
@@ -47,6 +78,7 @@ export async function maintenance(): Promise<Record<string, unknown>> {
       out.whatsapp_error = e instanceof Error ? e.message : String(e);
     }
   }
+  out.cap_ramp = await rampCaps(settings);
   out.suspicious_alert = await suspiciousStoresAlert();
   await logEvent("maintenance", "system", out);
   return out;

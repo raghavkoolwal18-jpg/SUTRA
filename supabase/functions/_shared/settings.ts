@@ -1,5 +1,7 @@
 import { db, must } from "./db.ts";
 
+type int_ = number;
+
 export interface Settings {
   kill_switch: boolean;
   channel_paused: { email: boolean; whatsapp: boolean; instagram: boolean };
@@ -58,6 +60,8 @@ export interface Settings {
     down_notified: boolean;
   };
   reply_templates: { id: string; label: string; body: string }[];
+  /** Weekly ramp of the WhatsApp and Instagram daily caps (email ramps per mailbox instead). */
+  cap_ramp: { enabled: boolean; step: int_; max_whatsapp: int_; max_instagram: int_; last_run: string | null };
   channel_paused_by?: Record<string, string>;
   google_sheet_id?: string;
   last_suspicious_alert?: string;
@@ -120,6 +124,7 @@ export const DEFAULT_SETTINGS: Settings = {
   operator_state: { failover: false, since: null, reason: "", last_active: null },
   ai_state: { rest: {}, models: {}, down_notified: false },
   reply_templates: [],
+  cap_ramp: { enabled: true, step: 5, max_whatsapp: 30, max_instagram: 30, last_run: null },
 };
 
 function isObject(v: unknown): v is Record<string, unknown> {

@@ -257,6 +257,10 @@ const gen = await app("generate_draft", { thread_id: threadId });
 check("AI draft without a free key explains itself", gen.status === 409 && /Gemini/.test(JSON.stringify(gen.body)), gen.body);
 
 // ---------------------------------------------------------------------------
+// The weekly WhatsApp/Instagram cap ramp is wired into the hourly maintenance job.
+const maint = await app("run_job", { job: "maintenance" });
+check("maintenance reports the weekly cap ramp", maint.status === 200 && !!maint.body?.cap_ramp, maint.body?.cap_ramp ?? maint.body);
+
 section("Unsubscribe and kill switch");
 // "Resume everything" must really resume: the owner's own channel pauses lift too.
 await app("pause", { scope: "channel", channel: "whatsapp", reason: "Paused by owner" });
