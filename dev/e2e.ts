@@ -286,6 +286,15 @@ await sb.from("settings").upsert({ key: "last_queue_warning", value: "1970-01-01
 const warn = await app("run_job", { job: "maintenance" });
 check("the owner is warned before a waiting chat message is dropped", (warn.body?.queue_warning?.aging ?? 0) >= 1, warn.body?.queue_warning ?? warn.body);
 
+// A paused channel's messages must wait for it, not expire and skip the store to a follow-up.
+const aged = await sb.from("messages").select("id, channel").eq("id", oldQueued.data![0].id).single();
+await app("pause", { scope: "channel", channel: aged.data!.channel, reason: "Paused by owner" });
+await sb.from("messages").update({ scheduled_for: new Date(Date.now() - 9 * 86400_000).toISOString() }).eq("id", aged.data!.id);
+await app("run_job", { job: "maintenance" });
+const stillThere = await sb.from("messages").select("status").eq("id", aged.data!.id).single();
+check("a paused channel's queued message is not expired", stillThere.data?.status === "queued", stillThere.data);
+await app("resume", { scope: "channel", channel: aged.data!.channel });
+
 section("Unsubscribe and kill switch");
 // "Resume everything" must really resume: the owner's own channel pauses lift too.
 await app("pause", { scope: "channel", channel: "whatsapp", reason: "Paused by owner" });

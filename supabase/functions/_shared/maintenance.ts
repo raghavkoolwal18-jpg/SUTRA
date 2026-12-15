@@ -41,21 +41,28 @@ export async function maintenance(): Promise<Record<string, unknown>> {
   const settings = await getSettings();
   const out: Record<string, unknown> = {};
 
-  // Manual DM / WhatsApp items not sent within N days are skipped (the sequence moves on).
+  // Manual DM / WhatsApp items not sent within N days are skipped (the sequence moves on). A channel the
+  // owner paused is left alone: its messages wait for it to come back, because expiring them would
+  // advance those stores to a follow-up for a first message they never received.
+  const live = (["email", "whatsapp", "instagram"] as const).filter((c) => !settings.kill_switch && !settings.channel_paused[c]);
   const expiry = new Date(Date.now() - settings.manual_queue_expiry_days * 86400_000).toISOString();
-  const expired = await must<{ id: string }[]>(
-    db().from("messages").update({ status: "cancelled", error: "Not sent in time (manual queue expired)" })
-      .eq("status", "queued").eq("is_manual", true).lt("scheduled_for", expiry).select("id"),
-  );
+  const expired = live.length
+    ? await must<{ id: string }[]>(
+      db().from("messages").update({ status: "cancelled", error: "Not sent in time (manual queue expired)" })
+        .eq("status", "queued").eq("is_manual", true).in("channel", live).lt("scheduled_for", expiry).select("id"),
+    )
+    : [];
   out.manual_expired = expired.length;
 
   // A WhatsApp message or DM only goes out when a person or Duet sends it. If nobody works the queue the
   // message is dropped above and the store never hears the follow-up, so warn while there is still time.
   // One warning a day, and one more if any were actually lost.
   const warnAt = new Date(Date.now() - Math.max(1, settings.manual_queue_expiry_days - 1) * 86400_000).toISOString();
-  const aging = await must<{ id: string; channel: string }[]>(
-    db().from("messages").select("id, channel").eq("status", "queued").eq("is_manual", true).lt("scheduled_for", warnAt),
-  );
+  const aging = live.length
+    ? await must<{ id: string; channel: string }[]>(
+      db().from("messages").select("id, channel").eq("status", "queued").eq("is_manual", true).in("channel", live).lt("scheduled_for", warnAt),
+    )
+    : [];
   const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());
   if ((aging.length || expired.length) && settings.last_queue_warning !== today) {
     await setSetting("last_queue_warning", today);
