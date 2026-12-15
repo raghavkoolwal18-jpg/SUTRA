@@ -142,6 +142,17 @@ const silver = legitList.data.find((s: any) => s.name === "Silver Lining Jewels"
 check("verified email makes it email-ready and completed", silver?.ready_email === true && silver?.research_status === "completed", silver);
 const susp = suspicious.data?.find?.((s: any) => s.name === "Kundan Kraft Boutique") ?? null;
 check("partly verified store is suspicious", !!susp || suspicious.data?.length >= 1, suspicious.text);
+// A store with no Instagram must still be able to finish, now that Instagram is out of the plan.
+const noIg = await tool("save_stores", { stores: [{
+  name: "Heritage Silver Emporium", city: "Lucknow", country: "India", website: "https://heritagesilver.example.in",
+  email: "contact@heritagesilver.example.in", email_source_url: "https://heritagesilver.example.in/contact",
+  phone_e164: "+919820011224", phone_type: "mobile", whatsapp_status: "listed", sells_silver: "yes",
+  store_type: "silver_jewellery_store", evidence_urls: ["https://heritagesilver.example.in"],
+  legit_checks: { website_store: true, listing_address: true, jewellery_retailer: true, contact_official: true, not_manufacturer: true },
+}] });
+const noIgStore = await sb.from("stores").select("legit_status, legit_score, research_status").eq("name", "Heritage Silver Emporium").single();
+check("a store with no Instagram still completes", !noIg.isError && noIgStore.data?.legit_status === "legit" && noIgStore.data?.legit_score === 80, { save: noIg.text, store: noIgStore.data });
+
 const rs = await tool("research_summary");
 check("research_summary works", !rs.isError && typeof rs.data === "object", rs.text);
 // The owner's CSV import: the six checks as plain yes/no columns, WhatsApp listed on a mobile number.
@@ -177,12 +188,11 @@ check("search_leads finds the lead and email verified", !leadsAfter.isError && l
 // Campaign drafted by Duet, launched by the owner only
 const camp = await tool("create_campaign_draft", { name: "Test: India silver boutiques", segment_filter: { regions: ["india"], require_email: true } });
 check("campaign created as draft by the agent", !camp.isError && camp.data.campaign?.status === "draft", camp.text);
-const seeded = await sb.from("campaigns").select("id, status").eq("name", "SUTRA - WhatsApp + Instagram").single();
+const seeded = await sb.from("campaigns").select("id, status").eq("name", "SUTRA - Email + WhatsApp").single();
 const seededPrev = await app("preview_campaign", { campaign_id: seeded.data?.id });
-const mail = await sb.from("campaigns").select("id, status").eq("name", "SUTRA - Email").single();
-const mailPrev = await app("preview_campaign", { campaign_id: mail.data?.id });
-check("the ready Email campaign is a draft with clean steps", mail.data?.status === "draft" && mailPrev.status === 200 && (mailPrev.body?.lint ?? []).length === 4 && (mailPrev.body?.lint ?? []).every((l: any) => !l.issues.length), mailPrev.body?.lint ?? mailPrev);
-check("the ready WhatsApp + Instagram campaign is a draft with clean steps", seeded.data?.status === "draft" && seededPrev.status === 200 && (seededPrev.body?.lint ?? []).length === 3 && (seededPrev.body?.lint ?? []).every((l: any) => !l.issues.length), seededPrev.body?.lint ?? seededPrev);
+const seededSteps = await sb.from("sequence_steps").select("step_no, channel").eq("campaign_id", seeded.data!.id).order("step_no");
+check("the ready Email + WhatsApp campaign is a draft with clean steps", seeded.data?.status === "draft" && seededPrev.status === 200 && (seededPrev.body?.lint ?? []).length === 6 && (seededPrev.body?.lint ?? []).every((l: any) => !l.issues.length), seededPrev.body?.lint ?? seededPrev);
+check("the sequence is email-first with WhatsApp second, and no Instagram", (seededSteps.data ?? []).map((x: any) => x.channel).join(",") === "email,whatsapp,email,whatsapp,email,email", seededSteps.data);
 const campaignId = camp.data.campaign?.id;
 
 // ---------------------------------------------------------------------------
@@ -196,10 +206,10 @@ check("cold sending from the primary domain is blocked", !!badSender.error && /p
 const sender = await sb.from("senders").insert({ email: "raghav@trysutra.example", provider: "mock", display_name: "Raghav Koolwal", signature: "Raghav\nSUTRA, Jaipur", cold_enabled: true, warmup_status: "ready" }).select().single();
 check("mailbox on the secondary domain added, linked to its domain", sender.data?.domain_id === dom.data!.id, sender.error ?? sender.data);
 // Enrol a lead in the seeded WhatsApp/Instagram campaign so the re-queue migration path is exercised.
-const seededId = (await sb.from("campaigns").select("id").eq("name", "SUTRA - WhatsApp + Instagram").single()).data?.id;
+const seededId = (await sb.from("campaigns").select("id").eq("name", "SUTRA - Email + WhatsApp").single()).data?.id;
 check("the seeded campaign exists for the re-queue path", !!seededId, seededId);
 const camps = await tool("list_campaigns");
-check("list_campaigns gives Duet the ids it needs to enrol stores", !camps.isError && camps.data.some((c: any) => c.name === "SUTRA - WhatsApp + Instagram" && c.id), camps.text);
+check("list_campaigns gives Duet the ids it needs to enrol stores", !camps.isError && camps.data.some((c: any) => c.name === "SUTRA - Email + WhatsApp" && c.id), camps.text);
 const prev = await app("preview_campaign", { campaign_id: campaignId });
 check("preview renders merged emails with footer", prev.status === 200 && prev.body.previews.length >= 1 && /Johari Bazar/.test(prev.body.previews[0].steps[0].body), prev.body);
 check("preview has no unknown merge fields left", !JSON.stringify(prev.body.previews).match(/\{(first_name|store|city)\}/));

@@ -245,6 +245,11 @@ export function normalizeStore(r: Row, gatheredBy: "agent" | "owner"): Row | str
     const v = b(given ? given[k] : r[k] ?? r[`check_${k}`]);
     if (v !== null) checks[k] = v;
   }
+  // Instagram is no longer part of outreach, and a store with no Instagram must still be able to finish.
+  // With no handle and no verdict given, the Instagram check is simply false rather than unanswered,
+  // which lets the store complete on its website, listing, trade and contact evidence alone.
+  const handle = out.instagram_handle ?? r.instagram_handle ?? r.instagram;
+  if (checks.instagram_active === undefined && !handle && !r.instagram_last_post_date) checks.instagram_active = false;
   if (given || Object.keys(checks).length) out.legit_checks = checks;
   if (r.batch_date) out.batch_date = isoDate(r.batch_date);
   // Drop empty values so a merge never blanks an existing field.

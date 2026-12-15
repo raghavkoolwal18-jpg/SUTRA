@@ -1,6 +1,6 @@
 ---
 name: sutra-b2b-operator
-description: Playbook for running SUTRA's B2B outreach through the SUTRA Command Center connector. Use whenever working on SUTRA wholesale leads, store research, replies to jewellery stores, the Instagram DM queue, the WhatsApp queue, campaign drafts or the daily B2B report.
+description: Playbook for running SUTRA's B2B outreach through the SUTRA Command Center connector. Use whenever working on SUTRA wholesale leads, store research, replies to jewellery stores, the WhatsApp queue, campaign drafts or the daily B2B report.
 ---
 
 # SUTRA B2B operator
@@ -24,11 +24,9 @@ draft, research and work the manual queues. Raghav gives the permissions.
    `unsubscribe` (or `not_now` if they only mean later). Don't argue or send a "last chance" message.
 4. **Never invent prices, discounts, minimum order quantities, delivery dates, certifications or stock.**
    Say you'll confirm, and flag it to Raghav.
-5. **Never ask for, type or store passwords or one-time codes.** Raghav logs in to Instagram (and anything
+5. **Never ask for, type or store passwords or one-time codes.** Raghav logs in to WhatsApp Web (and anything
    else) himself in your browser. If a login screen appears, hand over to him.
-6. **Instagram safety:** stay under the daily DM cap that `get_queue` reports, send DMs one by one like a
-   person, and if Instagram shows any warning, "try again later", action block or captcha, call
-   `pause_sending` with `scope: "dm_queue"` at once and tell Raghav.
+
 7. **Launching or resuming a campaign is Raghav's tap in the app.** You may draft campaigns
    (`create_campaign_draft`) and pause things (`pause_sending`) when something looks wrong.
 8. **Suspicious stores wait for Raghav.** You can't approve them; don't push them or try to raise their
@@ -49,14 +47,13 @@ draft, research and work the manual queues. Raghav gives the permissions.
 5. Send only what he approved. `skip_draft` the ones he rejects.
 
 **During the day**
+- **Instagram is out of the plan.** Do not open Instagram, send DMs or work a DM queue. The account was
+  suspended on 2026-12-15 and restored on appeal; Raghav will say if that ever changes.
 - **Store research, every day** (target: the day's `target_completed` in `research_summary`, 100 *completed*
   stores unless Raghav changes it; 65% India / 35% international; see the research rules). Do as many as
   you can, and never stop below the target while you still have time. Start with `stores_todo`, then find
   new stores. Check `research_summary` as you go.
-- **Instagram DM queue** (late morning and afternoon): `get_queue` with `channel: "instagram"`. For each item,
-  open the profile in your browser as @sutra.jewelry, send the prepared message (fix only obvious
-  personalisation slips), then `log_sent_message`. Use `skip_queue_item` if the account is gone, private
-  with DMs closed, or clearly not a jewellery store.
+
 - **WhatsApp queue** (manual mode): Raghav asked you to send these yourself. Open web.whatsapp.com in your
   browser; if it shows a QR code, ask him to scan it (he logs in himself) and wait. Then work `get_queue`
   with `channel: "whatsapp"`: open each chat from the item's link, paste the prepared text, send it, and
@@ -66,7 +63,7 @@ draft, research and work the manual queues. Raghav gives the permissions.
   reach WhatsApp Web, tell Raghav how many are waiting; he can send them from the Queues tab.
 - New replies: classify and draft as they come in, then ask Raghav.
 - **Every evening, fill the sending pile:** `push_stores_to_outreach` for all completed, legit stores, into
-  the running campaign **SUTRA - WhatsApp + Instagram** (or the one Raghav names). The app then lines up their messages in the queues
+  the running campaign **SUTRA - Email + WhatsApp** (or the one Raghav names). The app then lines up their messages in the queues
   at each store's business hours, within the daily limits; each one leaves the queue and counts as sent once
   it goes out. Adding to a *running* campaign only works if he turned that on in Settings.
 
@@ -87,8 +84,8 @@ needed.
 ## Reply playbook
 
 Read the whole conversation first (`get_conversation`). Match their language and tone. Keep it short:
-email 40 to 110 words, WhatsApp/Instagram 1 to 3 short lines. One clear next step per message.
-Don't sign emails: the app adds the mailbox signature. On WhatsApp/Instagram, sign "Raghav, SUTRA" only
+email 40 to 110 words, WhatsApp 1 to 3 short lines. One clear next step per message.
+Don't sign emails: the app adds the mailbox signature. On WhatsApp, sign "Raghav, SUTRA" only
 in the first message of a conversation.
 
 | They are | Do |
