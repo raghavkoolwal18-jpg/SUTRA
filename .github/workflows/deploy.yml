@@ -33,6 +33,7 @@ jobs:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       CLOUDFLARE_PROJECT: ${{ vars.CLOUDFLARE_PROJECT }}
+      WHOLESALE_LINK: ${{ secrets.WHOLESALE_LINK }}
     steps:
       - name: Check the keys are saved
         run: |

@@ -294,6 +294,13 @@ async function main() {
   // The app's own address: allowed origin for the functions, sign-in redirects, links in notifications.
   await sql(ref, `insert into public.settings (key, value) values ('app_url', to_jsonb(${quote(appUrl)}::text))
 on conflict (key) do update set value = excluded.value, updated_at = now()`);
+  // The line-sheet link lives in a repository secret, not in this public code. Set only when given.
+  const lineSheet = (process.env.WHOLESALE_LINK || "").trim();
+  if (/^https:\/\/\S+$/.test(lineSheet)) {
+    await sql(ref, `insert into public.settings (key, value) values ('wholesale_link', to_jsonb(${quote(lineSheet)}::text))
+on conflict (key) do update set value = excluded.value, updated_at = now()`);
+    console.log("Line-sheet link saved in Settings.");
+  }
   await sb(`/projects/${ref}/config/auth`, {
     method: "PATCH",
     body: { disable_signup: true, site_url: appUrl, uri_allow_list: `${appUrl}/**` },
