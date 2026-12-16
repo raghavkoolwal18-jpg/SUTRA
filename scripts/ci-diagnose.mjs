@@ -16,8 +16,9 @@ const checks = {
     from cron.job_run_details d join cron.job j on j.jobid = d.jobid
     where j.jobname = 'sutra-schedule' order by start_time desc limit 8`,
   function_responses: `select created, status_code, timed_out, left(error_msg, 80) as error,
-    case when content ~ '^\\{"(ok|queued|steps)' then left(content, 120) else '(hidden)' end as body
-    from net._http_response order by created desc limit 15`,
+    case when content ~ '"queued"' then substring(content from '"queued":[0-9]+,"skipped":[0-9]+')
+         when content ~ '^\\{"(ok|email)' then left(content, 60) else '(hidden)' end as body
+    from net._http_response where created > now() - interval '30 minutes' and (status_code <> 200 or timed_out or content ~ '"queued"') order by created desc limit 15`,
   enrollments: `select e.next_step_no, (e.next_due_at is null) as no_due_time, (e.next_due_at <= now()) as due_now, count(*)
     from enrollments e where e.status = 'active' group by 1, 2, 3 order by 1, 2, 3`,
   stuck_waiting_without_message: `select count(*) from enrollments e where e.status = 'active' and e.next_due_at is null
