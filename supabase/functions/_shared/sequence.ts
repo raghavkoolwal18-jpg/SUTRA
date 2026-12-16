@@ -1,7 +1,7 @@
 // Turns due sequence steps into queued messages (email, WhatsApp, Instagram DM queue).
 import { db, maybe, must } from "./db.ts";
 import { buildContext, render } from "./merge.ts";
-import { aiStatus, openingLine } from "./ai.ts";
+import { AiError, aiStatus, openingLine } from "./ai.ts";
 import { getSettings } from "./settings.ts";
 import type { Lead, Step } from "./types.ts";
 import { fillTemplate } from "./whatsapp.ts";
@@ -15,7 +15,7 @@ interface Due {
 }
 
 /** Opening lines the free AI may write in one scheduler run (it runs every five minutes). */
-const OPENING_LINES_PER_RUN = 8;
+const OPENING_LINES_PER_RUN = 15;
 
 // Sender fields are filled in at send time, when the mailbox is known.
 const KEEP_SENDER = { display_name: "{sender_name}" };
@@ -105,6 +105,14 @@ export async function scheduleDueSteps(limit = 200): Promise<{ queued: number; s
         }
       } catch (e) {
         console.error("opening line failed", lead.store_name, e instanceof Error ? e.message : e);
+        // Busy or rate-limited for a minute: try this store again in five rather than send it without a
+        // line. A daily limit or a bad key is different: those go out without one instead of stalling.
+        if (e instanceof AiError && e.kind === "transient") {
+          lineBudget = 0;
+          await db().from("enrollments").update({ next_due_at: new Date(Date.now() + 5 * 60_000).toISOString() }).eq("id", d.enrollment_id);
+          skipped++;
+          continue;
+        }
       }
     }
     const ctx = senderSafeContext(lead, settings.wholesale_link);
