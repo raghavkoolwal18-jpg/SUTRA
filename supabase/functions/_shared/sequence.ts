@@ -64,17 +64,19 @@ export async function scheduleDueSteps(limit = 200): Promise<{ queued: number; s
   }
   const steps = await must<Step[]>(db().from("sequence_steps").select("*").in("campaign_id", campaignIds));
   const stepOf = (c: string, n: number) => steps.find((s) => s.campaign_id === c && s.step_no === n);
-  // A step that already has a live or sent message for this enrolment is never queued twice, even if the
-  // sequence was reordered underneath it.
-  const done = new Set<string>();
-  const enrIds = due.map((d) => d.enrollment_id);
-  for (let i = 0; i < enrIds.length; i += 100) {
-    const rows = await must<{ enrollment_id: string; step_no: number }[]>(
-      db().from("messages").select("enrollment_id, step_no").eq("direction", "out")
-        .in("enrollment_id", enrIds.slice(i, i + 100)).not("status", "in", "(cancelled,failed)"),
+  // What each store has already had on each channel, whatever step it was filed under. A step is the
+  // Nth message on its channel (WhatsApp intro = 1st WhatsApp, first email = 1st email); a store that has
+  // already had N on that channel skips it, so a reordered sequence can never send an intro twice.
+  const had = new Map<string, number>();
+  for (let i = 0; i < leadIds.length; i += 100) {
+    const rows = await must<{ lead_id: string; channel: string }[]>(
+      db().from("messages").select("lead_id, channel").eq("direction", "out")
+        .in("lead_id", leadIds.slice(i, i + 100)).not("status", "in", "(cancelled,failed,bounced)"),
     );
-    rows.forEach((r) => done.add(`${r.enrollment_id}:${r.step_no}`));
+    rows.forEach((r) => had.set(`${r.lead_id}:${r.channel}`, (had.get(`${r.lead_id}:${r.channel}`) ?? 0) + 1));
   }
+  const ordinal = (st: Step) =>
+    steps.filter((x) => x.campaign_id === st.campaign_id && x.channel === st.channel && x.step_no <= st.step_no).length;
   const templates = await must<{ name: string; language: string; body_text: string | null; status: string | null }[]>(
     db().from("wa_templates").select("name, language, body_text, status"),
   );
@@ -104,7 +106,7 @@ export async function scheduleDueSteps(limit = 200): Promise<{ queued: number; s
       continue;
     }
     const channel = resolveChannel(step, lead);
-    if (!channel || done.has(`${d.enrollment_id}:${d.step_no}`)) {
+    if (!channel || (had.get(`${lead.id}:${channel}`) ?? 0) >= ordinal(step)) {
       await db().rpc("advance_enrollment", { p_enrollment_id: d.enrollment_id, p_done_step: d.step_no, p_gap: "0 seconds" });
       skipped++;
       continue;
