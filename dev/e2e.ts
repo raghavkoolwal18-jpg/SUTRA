@@ -192,7 +192,7 @@ const seeded = await sb.from("campaigns").select("id, status").eq("name", "SUTRA
 const seededPrev = await app("preview_campaign", { campaign_id: seeded.data?.id });
 const seededSteps = await sb.from("sequence_steps").select("step_no, channel").eq("campaign_id", seeded.data!.id).order("step_no");
 check("the ready Email + WhatsApp campaign is a draft with clean steps", seeded.data?.status === "draft" && seededPrev.status === 200 && (seededPrev.body?.lint ?? []).length === 6 && (seededPrev.body?.lint ?? []).every((l: any) => !l.issues.length), seededPrev.body?.lint ?? seededPrev);
-check("the sequence is email-first with WhatsApp second, and no Instagram", (seededSteps.data ?? []).map((x: any) => x.channel).join(",") === "email,whatsapp,email,whatsapp,email,email", seededSteps.data);
+check("the sequence opens on WhatsApp and email together, and has no Instagram", (seededSteps.data ?? []).map((x: any) => x.channel).join(",") === "whatsapp,email,email,whatsapp,email,email", seededSteps.data);
 const campaignId = camp.data.campaign?.id;
 
 // ---------------------------------------------------------------------------

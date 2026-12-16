@@ -61,6 +61,17 @@ export async function scheduleDueSteps(limit = 200): Promise<{ queued: number; s
   }
   const steps = await must<Step[]>(db().from("sequence_steps").select("*").in("campaign_id", campaignIds));
   const stepOf = (c: string, n: number) => steps.find((s) => s.campaign_id === c && s.step_no === n);
+  // A step that already has a live or sent message for this enrolment is never queued twice, even if the
+  // sequence was reordered underneath it.
+  const done = new Set<string>();
+  const enrIds = due.map((d) => d.enrollment_id);
+  for (let i = 0; i < enrIds.length; i += 100) {
+    const rows = await must<{ enrollment_id: string; step_no: number }[]>(
+      db().from("messages").select("enrollment_id, step_no").eq("direction", "out")
+        .in("enrollment_id", enrIds.slice(i, i + 100)).not("status", "in", "(cancelled,failed)"),
+    );
+    rows.forEach((r) => done.add(`${r.enrollment_id}:${r.step_no}`));
+  }
   const templates = await must<{ name: string; language: string; body_text: string | null; status: string | null }[]>(
     db().from("wa_templates").select("name, language, body_text, status"),
   );
@@ -85,7 +96,7 @@ export async function scheduleDueSteps(limit = 200): Promise<{ queued: number; s
       continue;
     }
     const channel = resolveChannel(step, lead);
-    if (!channel) {
+    if (!channel || done.has(`${d.enrollment_id}:${d.step_no}`)) {
       await db().rpc("advance_enrollment", { p_enrollment_id: d.enrollment_id, p_done_step: d.step_no });
       skipped++;
       continue;
