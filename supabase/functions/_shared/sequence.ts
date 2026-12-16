@@ -15,7 +15,10 @@ interface Due {
 }
 
 /** Opening lines the free AI may write in one scheduler run (it runs every five minutes). */
-const OPENING_LINES_PER_RUN = 15;
+const OPENING_LINES_PER_RUN = 8;
+// The free Gemini tier allows only a few requests a minute: firing them back to back got refused and
+// paused the whole run. Spaced 7 seconds apart, 8 lines a run (every 5 minutes) is about 95 an hour.
+const OPENING_LINE_GAP_MS = 7_000;
 
 // Sender fields are filled in at send time, when the mailbox is known.
 const KEEP_SENDER = { display_name: "{sender_name}" };
@@ -112,6 +115,7 @@ export async function scheduleDueSteps(limit = 200): Promise<{ queued: number; s
         skipped++;
         continue;
       }
+      if (lineBudget < OPENING_LINES_PER_RUN) await new Promise((r) => setTimeout(r, OPENING_LINE_GAP_MS));
       lineBudget--;
       try {
         const line = await openingLine(lead, lead.fit_reason);
