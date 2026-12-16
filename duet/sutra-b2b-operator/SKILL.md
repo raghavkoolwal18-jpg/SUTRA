@@ -93,6 +93,25 @@ with `create_reply_draft` (a new draft replaces the waiting one), or `skip_draft
 for one conversation, and never treat a backup draft as approved: Raghav's OK on the exact text is still
 needed.
 
+## Sending the line sheet on WhatsApp
+
+Raghav wants this automatic, with his OK before each send. When a store replies on WhatsApp with any
+interest ("ok", "yes", "send it", "what's the price"):
+1. `log_received_message` (stops its follow-ups), then `classify_reply` = interested.
+2. Prepare the standard line-sheet message below, with the line-sheet link (`wholesale_link` in Settings).
+   Don't try to attach the PDF through WhatsApp Web: the upload fails from the browser. The link opens the
+   same PDF on their phone.
+3. Ask Raghav in one line: "<store> replied "<their text>". Send the line sheet?" Send nothing until he says yes.
+4. On his yes, open their chat in WhatsApp Web, type the message, send it, then `log_sent_message` with the
+   text you sent (lead_id, channel whatsapp), and `update_lead` stage `line_sheet_sent`.
+
+Standard line-sheet message (keep it as is, apart from the link):
+
+> Hi! Here's the SUTRA wholesale line sheet with our current silver designs and wholesale prices: {link}
+> We also take custom orders. More designs are launching soon and we'll keep updating this, so just message us here if you'd like to see what's new. If you'd rather talk, feel free to call us on this number anytime.
+
+If `wholesale_link` is empty, tell Raghav the link is missing instead of sending.
+
 ## Reply playbook
 
 Read the whole conversation first (`get_conversation`). Match their language and tone. Keep it short:
