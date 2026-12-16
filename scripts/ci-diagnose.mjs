@@ -1,0 +1,32 @@
+// Read-only health check of the outreach scheduler, run by hand from GitHub Actions (diagnose.yml).
+// The repository is public, so this prints only counts, times and status codes: no store names or text.
+const ref = (process.env.SUPABASE_PROJECT_REF || "zohwsxblklgptcjjewlx").trim();
+async function sql(query) {
+  const res = await fetch(`https://api.supabase.com/v1/projects/${ref}/database/query`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${process.env.SUPABASE_ACCESS_TOKEN}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ query }),
+  });
+  const t = await res.text();
+  if (!res.ok) return `error ${res.status}: ${t.slice(0, 200)}`;
+  return JSON.parse(t);
+}
+const checks = {
+  schedule_runs: `select status, start_time, end_time - start_time as took, left(return_message, 80) as msg
+    from cron.job_run_details d join cron.job j on j.jobid = d.jobid
+    where j.jobname = 'sutra-schedule' order by start_time desc limit 8`,
+  function_responses: `select created, status_code, timed_out, left(error_msg, 80) as error,
+    case when content ~ '^\\{"(ok|queued|steps)' then left(content, 120) else '(hidden)' end as body
+    from net._http_response order by created desc limit 15`,
+  enrollments: `select e.next_step_no, (e.next_due_at is null) as no_due_time, (e.next_due_at <= now()) as due_now, count(*)
+    from enrollments e where e.status = 'active' group by 1, 2, 3 order by 1, 2, 3`,
+  stuck_waiting_without_message: `select count(*) from enrollments e where e.status = 'active' and e.next_due_at is null
+    and e.next_step_no is not null and not exists (select 1 from messages m where m.enrollment_id = e.id
+    and m.step_no = e.next_step_no and m.direction = 'out' and m.status in ('queued', 'sending'))`,
+  queued: `select channel, step_no, count(*) from messages where direction = 'out' and status = 'queued' group by 1, 2 order by 1, 2`,
+  ai_state: `select value from settings where key = 'ai_state'`,
+};
+for (const [name, q] of Object.entries(checks)) {
+  console.log(`\n== ${name}`);
+  console.log(JSON.stringify(await sql(q), null, 1));
+}
