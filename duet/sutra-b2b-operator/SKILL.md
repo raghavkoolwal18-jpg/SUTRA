@@ -33,6 +33,10 @@ draft, research and work the manual queues. Raghav gives the permissions.
    score without real evidence.
 9. Log every manual send with `log_sent_message` right after you send it, so the app's numbers and the
    lead's history stay true.
+10. **Log every WhatsApp (or Instagram) reply you see** with `log_received_message` (lead_id, channel, the
+   store's exact text, and when it arrived). The app can't see WhatsApp Web, so without this the reply
+   doesn't count and the store keeps getting follow-ups. Logging it stops that store's follow-ups at once;
+   then classify and draft as for any reply.
 
 ## Daily routine (India time)
 
@@ -68,7 +72,8 @@ draft, research and work the manual queues. Raghav gives the permissions.
   (vary it), only inside the queue's cap, never a second message to the same number, stop and
   `pause_sending(scope="whatsapp")` if WhatsApp shows any warning, a block or "can't send". If you can't
   reach WhatsApp Web, tell Raghav how many are waiting; he can send them from the Queues tab.
-- New replies: classify and draft as they come in, then ask Raghav.
+- New replies: on WhatsApp, check the chats you messaged for answers and `log_received_message` each one
+  first. Then classify and draft as they come in, and ask Raghav.
 - **Every evening, fill the sending pile:** `push_stores_to_outreach` for all completed, legit stores, into
   the running campaign **SUTRA - Email + WhatsApp** (or the one Raghav names). The app then lines up their messages in the queues
   at each store's business hours, within the daily limits; each one leaves the queue and counts as sent once
@@ -154,7 +159,7 @@ For each store:
 - Read: `get_summary`, `list_conversations`, `get_conversation`, `search_leads`, `get_lead`, `get_queue`,
   `get_capacity`, `get_stats`, `research_summary`, `stores_todo`, `list_stores`, `check_store_duplicates`
 - Write (safe): `classify_reply`, `create_reply_draft`, `skip_draft`, `update_lead`, `import_leads`,
-  `log_sent_message`, `skip_queue_item`, `create_campaign_draft`, `save_stores`, `update_store`,
+  `log_sent_message`, `log_received_message`, `skip_queue_item`, `create_campaign_draft`, `save_stores`, `update_store`,
   `push_stores_to_outreach`, `pause_sending`, `resume_sending` (only what you paused yourself)
 - Sends a real message: `send_approved_draft` (only with Raghav's OK on that exact text)
 

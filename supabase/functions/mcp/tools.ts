@@ -208,6 +208,16 @@ export const TOOLS: Tool[] = [
     run: (a) => core.logTouch({ message_id: s(a.message_id), lead_id: s(a.lead_id), channel: String(a.channel), body: s(a.body), sent_at: s(a.sent_at) }, "agent"),
   },
   {
+    name: "log_received_message", title: "Log a reply read by hand", annotations: WRITE,
+    description: "Record a reply a store sent on WhatsApp (or Instagram) that you read by hand. It counts in the reply rate, shows in the inbox as needing action, and stops that store's follow-ups at once. Then classify_reply and create_reply_draft as for any reply.",
+    inputSchema: obj({
+      lead_id: { type: "string" }, channel: { type: "string", enum: ["whatsapp", "instagram"] },
+      body: { type: "string", description: "The reply's text, exactly as the store wrote it" },
+      received_at: { type: "string", description: "When it arrived (ISO date-time); default now" },
+    }, ["lead_id", "channel", "body"]),
+    run: (a) => core.logReply({ lead_id: String(a.lead_id), channel: String(a.channel), body: String(a.body), received_at: s(a.received_at) }, "agent"),
+  },
+  {
     name: "skip_queue_item", title: "Skip a queue item", annotations: WRITE,
     description: "Skip a queued DM/WhatsApp item (e.g. DMs closed); the sequence moves on.",
     inputSchema: obj({ message_id: { type: "string" } }, ["message_id"]),
@@ -315,7 +325,7 @@ export const TOOLS: Tool[] = [
 ];
 
 export const INSTRUCTIONS = `You are operating SUTRA's B2B Command Center. SUTRA hand-makes 925 silver heritage jewellery (Kundan, Polki, Jadau, Meenakari) in Johari Bazar, Jaipur, and sells wholesale to boutiques: about 65% India, 35% international.
-Routine: get_summary → list_conversations(needs_action=true) → for each reply: classify_reply, then create_reply_draft → show the owner each draft and ask → only after he approves that exact text, send_approved_draft. Then get_queue(channel="instagram"): send each DM by hand from @sutra.jewelry in your browser and call log_sent_message right after each one.
+Routine: get_summary → list_conversations(needs_action=true) → for each reply: classify_reply, then create_reply_draft → show the owner each draft and ask → only after he approves that exact text, send_approved_draft. Then get_queue(channel="instagram"): send each DM by hand from @sutra.jewelry in your browser and call log_sent_message right after each one. When a store replies on WhatsApp or Instagram, call log_received_message with its text: that stops its follow-ups.
 Rules: never send without the owner's approval; never contact anyone marked do-not-contact; if someone says no or stop, classify_reply(unsubscribe) and stop; never invent prices, discounts or delivery dates; stay inside the daily caps the tools report; if Instagram shows any warning or limit, call pause_sending(scope="dm_queue") at once. Campaign launches are the owner's click in the app, never yours.
 Backup: when you are away (usage limit, app closed) the Command Center's own backup AI drafts replies for the owner; get_summary.operator says who is active. Drafts with created_by "ai" came from that backup: check them and improve or keep them instead of writing a second draft.
 Store research: only real jewellery retailers that sell or could sell silver (no fashion/concept stores, manufacturers, wholesalers, gold-only jewellers, imitation resellers, marketplaces). check_store_duplicates first, then save_stores with evidence URLs and legit_checks.`;

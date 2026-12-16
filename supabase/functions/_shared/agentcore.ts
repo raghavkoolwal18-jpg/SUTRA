@@ -250,6 +250,32 @@ export async function logTouch(p: { lead_id?: string; message_id?: string; chann
   return row;
 }
 
+/**
+ * A reply read by hand (WhatsApp Web, the Instagram app): recorded as an inbound message, so it counts in
+ * the reply rate, opens a thread that needs action, and (by the messages trigger) stops every sequence for
+ * the lead and cancels its queued messages. Logging the same text twice within a day is ignored.
+ */
+export async function logReply(p: { lead_id: string; channel: string; body: string; received_at?: string }, actor: Actor): Promise<Row> {
+  const channel = asChannel(p.channel);
+  if (channel === "email") throw new HttpError(400, "Email replies are picked up from the mailbox automatically");
+  const leadId = uuid(p.lead_id, "lead_id");
+  const body = p.body?.trim();
+  if (!body) throw new HttpError(400, "body is required: the reply's text as the store wrote it");
+  const at = p.received_at ? new Date(p.received_at) : new Date();
+  if (Number.isNaN(at.getTime())) throw new HttpError(400, "received_at must be a date and time, e.g. 2026-12-16T09:23:00Z");
+  if (at.getTime() > Date.now() + 5 * 60_000) throw new HttpError(400, "received_at is in the future");
+  const lead = await maybe<{ id: string }>(db().from("leads").select("id").eq("id", leadId).maybeSingle());
+  if (!lead) throw new HttpError(404, "Lead not found");
+  const dup = await maybe<Row>(db().from("messages").select("id, lead_id, status, thread_id").eq("lead_id", leadId).eq("channel", channel)
+    .eq("direction", "in").eq("body", body).gte("received_at", new Date(at.getTime() - 86_400_000).toISOString()).limit(1).maybeSingle());
+  if (dup) return { ...dup, duplicate: true };
+  const row = await must<Row>(db().from("messages").insert({
+    lead_id: leadId, channel, direction: "in", status: "received", received_at: at.toISOString(), actor, body, is_manual: true,
+  }).select("id, lead_id, status, thread_id").single());
+  await logEvent("reply_logged", actor, { channel, message_id: row.id }, leadId);
+  return row;
+}
+
 export async function skipQueued(messageId: string, actor: Actor): Promise<Row> {
   const row = await maybe<Row>(db().from("messages").update({ status: "cancelled", error: `Skipped by ${actor}` })
     .eq("id", uuid(messageId, "message_id")).eq("status", "queued").select("id, lead_id").maybeSingle());

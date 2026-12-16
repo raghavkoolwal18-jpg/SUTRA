@@ -382,6 +382,23 @@ const logged = await tool("log_sent_message", { lead_id: rupa.data[0].id, channe
 check("Duet logs a DM it sent by hand", !logged.isError, logged.text);
 const igOut = await sb.from("messages").select("id, status, actor").eq("lead_id", rupa.data[0].id).eq("channel", "instagram").eq("direction", "out");
 check("the DM shows in the timeline as sent by the agent", igOut.data?.some((m) => m.status === "sent" && m.actor === "agent"), igOut.data);
+const rupaId = rupa.data[0].id as string;
+const rupaHas = await sb.from("enrollments").select("id").eq("lead_id", rupaId).eq("status", "active").maybeSingle();
+const rupaEnr = rupaHas.data
+  ? rupaHas
+  : await sb.from("enrollments").insert({ campaign_id: campaignId, lead_id: rupaId, status: "active", next_step_no: 2, next_due_at: new Date(Date.now() + 86_400_000).toISOString() }).select("id").single();
+await sb.from("messages").insert({ lead_id: rupaId, channel: "instagram", direction: "out", status: "queued", body: "follow-up", enrollment_id: rupaEnr.data?.id, step_no: 2, is_manual: true });
+const handReply = await tool("log_received_message", { lead_id: rupaId, channel: "instagram", body: "Ok, send the line sheet" });
+check("Duet logs a reply it read by hand", !handReply.isError && handReply.data?.status === "received", handReply.text);
+const rupaAfter = await sb.from("enrollments").select("status").eq("id", rupaEnr.data!.id).single();
+const rupaQueued = await sb.from("messages").select("id").eq("lead_id", rupaId).eq("direction", "out").eq("status", "queued");
+const rupaLead = await sb.from("leads").select("last_reply_at, stage").eq("id", rupaId).single();
+check("a logged reply stops the store's follow-ups and cancels its queued messages",
+  rupaAfter.data?.status === "replied" && (rupaQueued.data ?? []).length === 0 && !!rupaLead.data?.last_reply_at,
+  { enr: rupaAfter.data, queued: rupaQueued.data, lead: rupaLead.data });
+const replyAgain = await tool("log_received_message", { lead_id: rupaId, channel: "instagram", body: "Ok, send the line sheet" });
+const rupaIn = await sb.from("messages").select("id").eq("lead_id", rupaId).eq("direction", "in").eq("body", "Ok, send the line sheet");
+check("logging the same reply twice keeps one copy", !replyAgain.isError && (rupaIn.data ?? []).length === 1, rupaIn.data);
 const cap = await tool("get_capacity");
 check("get_capacity works", !cap.isError, cap.text);
 const stats = await tool("get_stats", { group_by: "segment", range: "7d" });
