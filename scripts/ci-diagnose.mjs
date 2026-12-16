@@ -31,3 +31,17 @@ for (const [name, q] of Object.entries(checks)) {
   console.log(`\n== ${name}`);
   console.log(JSON.stringify(await sql(q), null, 1));
 }
+
+// The last opening-line errors from the function logs: only the error's tail, never the store name.
+{
+  const q = encodeURIComponent(`select timestamp, event_message from function_logs where event_message like '%opening line failed%' order by timestamp desc limit 5`);
+  const now = new Date();
+  const start = new Date(now.getTime() - 3600_000).toISOString();
+  const res = await fetch(`https://api.supabase.com/v1/projects/${ref}/analytics/endpoints/logs.all?sql=${q}&iso_timestamp_start=${start}&iso_timestamp_end=${now.toISOString()}`, {
+    headers: { Authorization: `Bearer ${process.env.SUPABASE_ACCESS_TOKEN}` },
+  });
+  const body = await res.json().catch(() => null);
+  console.log("\n== opening_line_errors", res.status);
+  for (const r of body?.result ?? []) console.log(String(r.event_message).replace(/\s+/g, " ").slice(-110));
+  if (body?.error) console.log(JSON.stringify(body.error).slice(0, 200));
+}
