@@ -79,6 +79,11 @@ export async function scheduleDueSteps(limit = 200): Promise<{ queued: number; s
   // Personal opening lines are written by the free AI from each store's research notes. A few per run keeps
   // inside the free per-minute limits; a store whose turn has not come yet waits five minutes. With no AI
   // available the message simply goes without a personal line, rather than holding the sequence up.
+  // WhatsApp steps take the AI's turns first: email can only send a few a day while the mailbox warms up,
+  // so an email step waiting a little longer for its line costs nothing, while WhatsApp has 20 a day to fill.
+  const stepChannel = (d: Due) => stepOf(d.campaign_id, d.step_no)?.channel;
+  due.sort((a, b) => Number(stepChannel(a) !== "whatsapp") - Number(stepChannel(b) !== "whatsapp"));
+
   let lineBudget = OPENING_LINES_PER_RUN;
   const aiReady = (await aiStatus(settings)).ready;
 
