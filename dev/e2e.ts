@@ -478,6 +478,21 @@ check("Duet uses the connector again → it takes back over", !back.isError && b
 const sw2 = await sb.from("events").select("payload").eq("type", "operator_switched").order("created_at", { ascending: false }).limit(1);
 check("the switch back is logged", sw2.data?.[0]?.payload?.to === "duet", sw2.data);
 await app("set_secret", { name: "gemini_api_key", value: "mock-ok" });
+
+// Each first message gets its own opening line, written from the store's research notes.
+const lineCamp = await sb.from("campaigns").insert({ name: "Opening line test", status: "running", created_by: "owner" }).select("id").single();
+await sb.from("sequence_steps").insert({ campaign_id: lineCamp.data!.id, step_no: 1, channel: "whatsapp", day_offset: 0, body_template: "Hello! {custom_line} Would the line sheet help {store}?" });
+await app("import_leads", { rows: [{ store_name: "Meena Mandir Jewels", city: "Jaipur", phone: "+919811100222", fit_reason: "Family store in Jaipur known for handmade Meenakari silver sets and bridal jewellery.", region: "india" }] });
+const lineLead = await sb.from("leads").select("id").eq("store_name", "Meena Mandir Jewels").single();
+await sb.from("leads").update({ whatsapp_ok: true, published_whatsapp: true }).eq("id", lineLead.data!.id);
+await sb.rpc("enroll_leads", { p_campaign_id: lineCamp.data!.id, p_lead_ids: [lineLead.data!.id] });
+await sb.from("enrollments").update({ next_due_at: new Date().toISOString() }).eq("campaign_id", lineCamp.data!.id);
+await app("run_job", { job: "schedule" });
+const lineAfter = await sb.from("leads").select("custom_line").eq("id", lineLead.data!.id).single();
+const lineMsg = await sb.from("messages").select("body").eq("lead_id", lineLead.data!.id).eq("direction", "out").order("created_at", { ascending: false }).limit(1).single();
+check("the free AI writes a personal opening line for a store", (lineAfter.data?.custom_line ?? "").length > 20 && !/!/.test(lineAfter.data?.custom_line ?? ""), lineAfter.data);
+check("that line appears in the message that gets queued", !!lineMsg.data?.body && lineMsg.data.body.includes(lineAfter.data?.custom_line ?? "\u0000"), lineMsg.data);
+await sb.from("campaigns").update({ status: "done" }).eq("id", lineCamp.data!.id);
 const aiMid = await sb.from("drafts").select("id", { count: "exact", head: true }).eq("created_by", "ai");
 const igBody2 = JSON.stringify({ object: "instagram", entry: [{ id: "17841400000000000", time: Date.now(), messaging: [{
   sender: { id: "IGSID-123" }, recipient: { id: "17841400000000000" }, timestamp: Date.now(), message: { mid: "ig-mid-2", text: "Please send the price list" },

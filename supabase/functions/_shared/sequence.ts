@@ -1,6 +1,7 @@
 // Turns due sequence steps into queued messages (email, WhatsApp, Instagram DM queue).
 import { db, maybe, must } from "./db.ts";
 import { buildContext, render } from "./merge.ts";
+import { aiStatus, openingLine } from "./ai.ts";
 import { getSettings } from "./settings.ts";
 import type { Lead, Step } from "./types.ts";
 import { fillTemplate } from "./whatsapp.ts";
@@ -12,6 +13,9 @@ interface Due {
   step_no: number;
   sender_id: string | null;
 }
+
+/** Opening lines the free AI may write in one scheduler run (it runs every five minutes). */
+const OPENING_LINES_PER_RUN = 8;
 
 // Sender fields are filled in at send time, when the mailbox is known.
 const KEEP_SENDER = { display_name: "{sender_name}" };
@@ -61,6 +65,12 @@ export async function scheduleDueSteps(limit = 200): Promise<{ queued: number; s
     db().from("wa_templates").select("name, language, body_text, status"),
   );
 
+  // Personal opening lines are written by the free AI from each store's research notes. A few per run keeps
+  // inside the free per-minute limits; a store whose turn has not come yet waits five minutes. With no AI
+  // available the message simply goes without a personal line, rather than holding the sequence up.
+  let lineBudget = OPENING_LINES_PER_RUN;
+  const aiReady = (await aiStatus(settings)).ready;
+
   for (const d of due) {
     const lead = leads.get(d.lead_id);
     const step = stepOf(d.campaign_id, d.step_no);
@@ -79,6 +89,23 @@ export async function scheduleDueSteps(limit = 200): Promise<{ queued: number; s
       await db().rpc("advance_enrollment", { p_enrollment_id: d.enrollment_id, p_done_step: d.step_no });
       skipped++;
       continue;
+    }
+    if (aiReady && /\{custom_line\}/i.test(step.body_template ?? "") && !lead.custom_line?.trim() && lead.fit_reason?.trim()) {
+      if (lineBudget <= 0) {
+        await db().from("enrollments").update({ next_due_at: new Date(Date.now() + 5 * 60_000).toISOString() }).eq("id", d.enrollment_id);
+        skipped++;
+        continue;
+      }
+      lineBudget--;
+      try {
+        const line = await openingLine(lead, lead.fit_reason);
+        if (line) {
+          lead.custom_line = line;
+          await db().from("leads").update({ custom_line: line }).eq("id", lead.id);
+        }
+      } catch (e) {
+        console.error("opening line failed", lead.store_name, e instanceof Error ? e.message : e);
+      }
     }
     const ctx = senderSafeContext(lead, settings.wholesale_link);
     const row: Record<string, unknown> = {

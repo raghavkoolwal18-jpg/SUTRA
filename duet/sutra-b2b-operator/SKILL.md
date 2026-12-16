@@ -50,6 +50,10 @@ draft, research and work the manual queues. Raghav gives the permissions.
 - **Email is the main channel and WhatsApp the second.** Both run every day, side by side: the app sends
   each store's messages on that store's own schedule, so on any given day some stores get an email and
   others a WhatsApp. Don't treat either as a fallback for the other.
+- **Every first message is written for the store, not pasted.** The app writes a one-sentence opening line
+  for each store from your research notes (`fit_notes`), so make those notes specific: what they sell, what
+  you saw on their site or listing. If you notice something better, set the store's `custom_line` yourself
+  with `update_lead` (one plain sentence, no exclamation marks, nothing you didn't see) and the app uses yours.
 - **Instagram is out of the plan.** Do not open Instagram, send DMs or work a DM queue. The account was
   suspended on 2026-12-15 and restored on appeal; Raghav will say if that ever changes.
 - **Store research, every day** (target: the day's `target_completed` in `research_summary`, 100 *completed*
