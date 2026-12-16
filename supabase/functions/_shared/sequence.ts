@@ -94,7 +94,7 @@ export async function scheduleDueSteps(limit = 200): Promise<{ queued: number; s
     const lead = leads.get(d.lead_id);
     const step = stepOf(d.campaign_id, d.step_no);
     if (!lead || !step) {
-      await db().rpc("advance_enrollment", { p_enrollment_id: d.enrollment_id, p_done_step: d.step_no });
+      await db().rpc("advance_enrollment", { p_enrollment_id: d.enrollment_id, p_done_step: d.step_no, p_gap: "0 seconds" });
       skipped++;
       continue;
     }
@@ -105,7 +105,7 @@ export async function scheduleDueSteps(limit = 200): Promise<{ queued: number; s
     }
     const channel = resolveChannel(step, lead);
     if (!channel || done.has(`${d.enrollment_id}:${d.step_no}`)) {
-      await db().rpc("advance_enrollment", { p_enrollment_id: d.enrollment_id, p_done_step: d.step_no });
+      await db().rpc("advance_enrollment", { p_enrollment_id: d.enrollment_id, p_done_step: d.step_no, p_gap: "0 seconds" });
       skipped++;
       continue;
     }
