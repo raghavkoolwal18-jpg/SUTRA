@@ -1,7 +1,7 @@
 // Turns due sequence steps into queued messages (email, WhatsApp, Instagram DM queue).
 import { db, maybe, must } from "./db.ts";
 import { buildContext, render } from "./merge.ts";
-import { AiError, aiStatus, openingLine } from "./ai.ts";
+import { aiStatus, openingLine } from "./ai.ts";
 import { getSettings } from "./settings.ts";
 import type { Lead, Step } from "./types.ts";
 import { fillTemplate } from "./whatsapp.ts";
@@ -88,7 +88,7 @@ export async function scheduleDueSteps(limit = 200): Promise<{ queued: number; s
   due.sort((a, b) => Number(stepChannel(a) !== "whatsapp") - Number(stepChannel(b) !== "whatsapp"));
 
   let lineBudget = OPENING_LINES_PER_RUN;
-  const aiReady = (await aiStatus(settings)).ready;
+  let aiReady = (await aiStatus(settings)).ready;
 
   for (const d of due) {
     const lead = leads.get(d.lead_id);
@@ -125,14 +125,9 @@ export async function scheduleDueSteps(limit = 200): Promise<{ queued: number; s
         }
       } catch (e) {
         console.error("opening line failed", lead.store_name, e instanceof Error ? e.message : e);
-        // Busy or rate-limited for a minute: try this store again in five rather than send it without a
-        // line. A daily limit or a bad key is different: those go out without one instead of stalling.
-        if (e instanceof AiError && e.kind === "transient") {
-          lineBudget = 0;
-          await db().from("enrollments").update({ next_due_at: new Date(Date.now() + 5 * 60_000).toISOString() }).eq("id", d.enrollment_id);
-          skipped++;
-          continue;
-        }
+        // Never hold the queue for a line: this store goes without one (Duet adds a personal touch when
+        // typing it) and the rest of this run skips the AI, which gets a fresh try in five minutes.
+        aiReady = false;
       }
     }
     const ctx = senderSafeContext(lead, settings.wholesale_link);
