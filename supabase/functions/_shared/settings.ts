@@ -62,6 +62,8 @@ export interface Settings {
   reply_templates: { id: string; label: string; body: string }[];
   /** Weekly ramp of the WhatsApp and Instagram daily caps (email ramps per mailbox instead). */
   cap_ramp: { enabled: boolean; step: int_; max_whatsapp: int_; max_instagram: int_; last_run: string | null };
+  /** Mailboxes with a temporary wider send gap while they warm up; put back to normal once their cap climbs above base_cap. */
+  warmup_gap_senders: { sender_id: string; restore_min: int_; restore_max: int_ }[];
   channel_paused_by?: Record<string, string>;
   google_sheet_id?: string;
   last_suspicious_alert?: string;
@@ -127,6 +129,7 @@ export const DEFAULT_SETTINGS: Settings = {
   ai_state: { rest: {}, models: {}, down_notified: false },
   reply_templates: [],
   cap_ramp: { enabled: true, step: 5, max_whatsapp: 30, max_instagram: 30, last_run: null },
+  warmup_gap_senders: [],
 };
 
 function isObject(v: unknown): v is Record<string, unknown> {

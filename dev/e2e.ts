@@ -288,6 +288,21 @@ check("the daily report covers follow-ups and what is waiting", report.status ==
 const maint = await app("run_job", { job: "maintenance" });
 check("maintenance reports the weekly cap ramp", maint.status === 200 && !!maint.body?.cap_ramp, maint.body?.cap_ramp ?? maint.body);
 
+// A mailbox's email gap can be widened for warm-up, and maintenance restores it once the ramp climbs
+// past the starting cap - with no manual follow-up needed.
+await sb.from("senders").update({ min_gap_minutes: 30, max_gap_minutes: 35, base_cap: 5, max_cap: 30, ramp_step: 5, ramp_every_days: 7 }).eq("id", sender.data!.id);
+await sb.from("settings").upsert({ key: "warmup_gap_senders", value: [{ sender_id: sender.data!.id, restore_min: 7, restore_max: 16 }] });
+const stillWarm = await app("run_job", { job: "maintenance" });
+const gapDuring = await sb.from("senders").select("min_gap_minutes, max_gap_minutes").eq("id", sender.data!.id).single();
+check("the widened gap is kept while the mailbox is still on its starting cap", stillWarm.status === 200 && gapDuring.data?.min_gap_minutes === 30, gapDuring.data);
+// Push the ramp start back far enough that today's cap is now above base_cap.
+await sb.from("senders").update({ ramp_start_date: new Date(Date.now() - 8 * 86400_000).toISOString().slice(0, 10) }).eq("id", sender.data!.id);
+const rampedUp = await app("run_job", { job: "maintenance" });
+const gapAfter = await sb.from("senders").select("min_gap_minutes, max_gap_minutes").eq("id", sender.data!.id).single();
+check("once the cap ramps up, the gap is put back automatically", rampedUp.status === 200 && (rampedUp.body as any)?.warmup_gap_restore?.restored === 1 && gapAfter.data?.min_gap_minutes === 7 && gapAfter.data?.max_gap_minutes === 16, { report: (rampedUp.body as any)?.warmup_gap_restore, gap: gapAfter.data });
+const trackedAfter = await sb.from("settings").select("value").eq("key", "warmup_gap_senders").single();
+check("the restored mailbox is no longer tracked", Array.isArray(trackedAfter.data?.value) && trackedAfter.data!.value.length === 0, trackedAfter.data);
+
 // A chat message nobody sends must warn the owner before it is dropped, not vanish quietly.
 const oldQueued = await sb.from("messages").select("id").eq("direction", "out").limit(1);
 check("there is an outbound message to age for the queue-warning check", !!oldQueued.data?.[0], oldQueued.data);

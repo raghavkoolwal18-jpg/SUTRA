@@ -37,6 +37,33 @@ async function rampCaps(settings: Settings): Promise<Record<string, unknown>> {
   return { ran: true, whatsapp: wa, instagram: dm };
 }
 
+/**
+ * A mailbox's send gap is widened while it is still on its starting cap (base_cap, before the first ramp
+ * step). Once its cap climbs above base_cap, the ramp has genuinely begun, so put the gap back to what it
+ * was before, and stop tracking it. Nothing else about the mailbox changes.
+ */
+async function restoreWarmupGaps(settings: Settings): Promise<Record<string, unknown>> {
+  const tracked = settings.warmup_gap_senders;
+  if (!tracked.length) return { tracked: 0 };
+  const ids = tracked.map((t) => t.sender_id);
+  const rows = await must<{ id: string; base_cap: number; today_cap: number }[]>(
+    db().from("sender_stats").select("id, base_cap, today_cap").in("id", ids),
+  );
+  const restored: string[] = [];
+  const remaining: typeof tracked = [];
+  for (const t of tracked) {
+    const row = rows.find((r) => r.id === t.sender_id);
+    if (!row || row.today_cap > row.base_cap) {
+      if (row) {
+        await db().from("senders").update({ min_gap_minutes: t.restore_min, max_gap_minutes: t.restore_max }).eq("id", t.sender_id);
+        restored.push(row.id);
+      }
+    } else remaining.push(t);
+  }
+  if (restored.length) await setSetting("warmup_gap_senders", remaining);
+  return { tracked: tracked.length, restored: restored.length };
+}
+
 export async function maintenance(): Promise<Record<string, unknown>> {
   const settings = await getSettings();
   const out: Record<string, unknown> = {};
@@ -106,6 +133,7 @@ export async function maintenance(): Promise<Record<string, unknown>> {
     }
   }
   out.cap_ramp = await rampCaps(settings);
+  out.warmup_gap_restore = await restoreWarmupGaps(settings);
   out.suspicious_alert = await suspiciousStoresAlert();
   await logEvent("maintenance", "system", out);
   return out;
