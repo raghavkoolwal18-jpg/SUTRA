@@ -294,12 +294,17 @@ await sb.from("senders").update({ min_gap_minutes: 30, max_gap_minutes: 35, base
 await sb.from("settings").upsert({ key: "warmup_gap_senders", value: [{ sender_id: sender.data!.id, restore_min: 7, restore_max: 16 }] });
 const stillWarm = await app("run_job", { job: "maintenance" });
 const gapDuring = await sb.from("senders").select("min_gap_minutes, max_gap_minutes").eq("id", sender.data!.id).single();
-check("the widened gap is kept while the mailbox is still on its starting cap", stillWarm.status === 200 && gapDuring.data?.min_gap_minutes === 30, gapDuring.data);
-// Push the ramp start back far enough that today's cap is now above base_cap.
+// One ramp step in (cap 10 of 30): still warming up, so the gap stays wide.
 await sb.from("senders").update({ ramp_start_date: new Date(Date.now() - 8 * 86400_000).toISOString().slice(0, 10) }).eq("id", sender.data!.id);
+const midRamp = await app("run_job", { job: "maintenance" });
+const gapMid = await sb.from("senders").select("min_gap_minutes").eq("id", sender.data!.id).single();
+check("the gap stays wide after the first ramp step", midRamp.status === 200 && gapMid.data?.min_gap_minutes === 30, gapMid.data);
+check("the widened gap is kept while the mailbox is still on its starting cap", stillWarm.status === 200 && gapDuring.data?.min_gap_minutes === 30, gapDuring.data);
+// Push the ramp start back far enough that today's cap has reached max_cap: warm-up over.
+await sb.from("senders").update({ ramp_start_date: new Date(Date.now() - 36 * 86400_000).toISOString().slice(0, 10) }).eq("id", sender.data!.id);
 const rampedUp = await app("run_job", { job: "maintenance" });
 const gapAfter = await sb.from("senders").select("min_gap_minutes, max_gap_minutes").eq("id", sender.data!.id).single();
-check("once the cap ramps up, the gap is put back automatically", rampedUp.status === 200 && (rampedUp.body as any)?.warmup_gap_restore?.restored === 1 && gapAfter.data?.min_gap_minutes === 7 && gapAfter.data?.max_gap_minutes === 16, { report: (rampedUp.body as any)?.warmup_gap_restore, gap: gapAfter.data });
+check("once the warm-up reaches its full cap, the gap is put back automatically", rampedUp.status === 200 && (rampedUp.body as any)?.warmup_gap_restore?.restored === 1 && gapAfter.data?.min_gap_minutes === 7 && gapAfter.data?.max_gap_minutes === 16, { report: (rampedUp.body as any)?.warmup_gap_restore, gap: gapAfter.data });
 const trackedAfter = await sb.from("settings").select("value").eq("key", "warmup_gap_senders").single();
 check("the restored mailbox is no longer tracked", Array.isArray(trackedAfter.data?.value) && trackedAfter.data!.value.length === 0, trackedAfter.data);
 
