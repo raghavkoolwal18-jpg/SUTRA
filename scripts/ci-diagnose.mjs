@@ -26,6 +26,7 @@ const checks = {
     and m.step_no = e.next_step_no and m.direction = 'out' and m.status in ('queued', 'sending'))`,
   queued: `select channel, step_no, count(*) from messages where direction = 'out' and status = 'queued' group by 1, 2 order by 1, 2`,
   ai_state: `select value from settings where key = 'ai_state'`,
+  mailbox_ramp: `select warmup_start_date, ramp_start_date, base_cap, ramp_step, ramp_every_days, max_cap, min_gap_minutes, max_gap_minutes, cold_enabled from senders where email like 'customercare@%'`,
 };
 for (const [name, q] of Object.entries(checks)) {
   console.log(`\n== ${name}`);
