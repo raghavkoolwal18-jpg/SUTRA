@@ -112,6 +112,15 @@ Standard line-sheet message (keep it as is, apart from the link):
 
 If `wholesale_link` is empty, tell Raghav the link is missing instead of sending.
 
+About the line sheet (new version, 19 Dec 2026), so you can answer questions about it:
+- It's made for phones: tall pages, one design per page with a large photo, extra views, the code,
+  material and wholesale price. 106 pages: cover, a tappable Index, How to order, then 7 collections.
+- 95 designs: Necklaces & Chokers 14, Earrings 4, Rings 17, Bracelets & Bangles 5, Brooches 14,
+  Pendants & Charms 36, Buttons 5. Every design has a code such as SUT-NK-001.
+- Stores order by emailing the codes and quantities. Prices are wholesale, per piece or per set, in INR.
+  Quote only prices printed in the sheet; never work out a discount or delivery date yourself.
+- Only the current link in Settings (`wholesale_link`) is valid. Never send the old link.
+
 ## Reply playbook
 
 Read the whole conversation first (`get_conversation`). Match their language and tone. Keep it short:
