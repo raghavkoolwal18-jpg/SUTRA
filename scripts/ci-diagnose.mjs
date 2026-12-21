@@ -24,6 +24,14 @@ const checks = {
   stuck_waiting_without_message: `select count(*) from enrollments e where e.status = 'active' and e.next_due_at is null
     and e.next_step_no is not null and not exists (select 1 from messages m where m.enrollment_id = e.id
     and m.step_no = e.next_step_no and m.direction = 'out' and m.status in ('queued', 'sending'))`,
+  tracks: `select e.email_step, (e.email_due_at is null) as email_waiting, (e.email_due_at <= now()) as email_due_now,
+    e.chat_step, (e.chat_due_at is null) as chat_waiting, (e.chat_due_at <= now()) as chat_due_now, count(*)
+    from enrollments e where e.status = 'active' group by 1, 2, 3, 4, 5, 6 order by 7 desc limit 20`,
+  chat_followups_next_days: `select (chat_due_at at time zone 'Asia/Kolkata')::date as day, count(*) from enrollments
+    where status = 'active' and chat_step = 4 and chat_due_at is not null group by 1 order by 1 limit 15`,
+  queued_by_kind: `select channel, kind, count(*) from messages where direction = 'out' and status = 'queued' group by 1, 2 order by 1, 2`,
+  mailbox_today: `select email, paused, today_cap, new_sent_today, followup_cap_today, followup_sent_today from sender_stats`,
+  nudges: `select kind, status, count(*) from drafts group by 1, 2 order by 1, 2`,
   queued: `select channel, step_no, count(*) from messages where direction = 'out' and status = 'queued' group by 1, 2 order by 1, 2`,
   ai_state: `select value from settings where key = 'ai_state'`,
   mailbox_ramp: `select warmup_start_date, ramp_start_date, base_cap, ramp_step, ramp_every_days, max_cap, min_gap_minutes, max_gap_minutes, cold_enabled from senders where email like 'customercare@%'`,
