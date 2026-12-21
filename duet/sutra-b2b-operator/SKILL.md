@@ -150,6 +150,16 @@ The standard WhatsApp caption (Raghav's words; keep it as is):
 
 If `wholesale_link` in Settings is empty, the PDF can't be attached to emails: tell Raghav.
 
+About the line sheet (version of 21 Dec 2026), so you can answer questions about it:
+- It's made for phones: tall pages, one design per page with a large photo, extra views, the code,
+  metal / stones / weight, and the wholesale price with a tap-to-order email button. 140 pages: cover,
+  a tappable Index, About SUTRA, How to order, 7 collections, and a tappable price list at the back.
+- 122 designs: Necklaces & Chokers 14, Earrings 4, Rings 44 (27 new: SUT-RG-018 to SUT-RG-044, marked NEW),
+  Bracelets & Bangles 5, Brooches 14, Pendants & Charms 36, Buttons 5. Every design has a code such as SUT-NK-001.
+- Stores order by emailing the codes and quantities. Prices are wholesale, per piece or per set, in INR.
+  Quote only prices printed in the sheet; never work out a discount or delivery date yourself.
+- Only the current link in Settings (`wholesale_link`) is valid. Never send an older link.
+
 ## Reply playbook
 
 Read the whole conversation first (`get_conversation`). Match their language and tone. Keep it short:
