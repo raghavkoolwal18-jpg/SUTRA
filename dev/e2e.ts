@@ -586,6 +586,20 @@ section("Follow-ups (two tracks, separate limits, nudges) and the replies view")
   check("the day-6 WhatsApp follow-up is queued while the first email still waits (tracks don't block each other)",
     waFu.data?.status === "queued" && waFu.data?.kind === "followup" && emailIntro.data?.status === "queued", { waFu: waFu.data, email: emailIntro.data });
 
+  // A store whose WhatsApp intro was dropped unsent gets the intro in the follow-up's slot, not "following up".
+  await app("import_leads", { rows: [{ store_name: "Missed Intro Jewels", city: "Jaipur", region: "india", phone: "+919811177002" }] });
+  const mi = await sb.from("leads").select("id").eq("store_name", "Missed Intro Jewels").single();
+  await sb.from("leads").update({ whatsapp_ok: true, published_whatsapp: true }).eq("id", mi.data!.id);
+  await sb.rpc("enroll_leads", { p_campaign_id: tcId, p_lead_ids: [mi.data!.id] });
+  await app("run_job", { job: "schedule" });
+  const miIntro = await sb.from("messages").select("id").eq("lead_id", mi.data!.id).eq("step_no", 1).single();
+  await tool("skip_queue_item", { message_id: miIntro.data!.id });
+  await sb.from("enrollments").update({ next_due_at: ago(0.01) }).eq("lead_id", mi.data!.id).eq("status", "active");
+  await app("run_job", { job: "schedule" });
+  const miFu = await sb.from("messages").select("body, kind, status").eq("lead_id", mi.data!.id).eq("step_no", 4).maybeSingle();
+  check("a store that never got its WhatsApp intro gets the intro, not the follow-up text",
+    miFu.data?.status === "queued" && /WhatsApp intro/.test(miFu.data?.body ?? "") && miFu.data?.kind === "new", miFu.data);
+
   // Follow-ups have their own daily allowance: a mailbox with no room for new emails still sends one.
   await sb.from("messages").update({ status: "sent", sent_at: ago(4), sender_id: sender.data!.id, thread_key: "tt-thread", rfc_message_id: "<tt@x>" })
     .eq("lead_id", tlId).eq("step_no", 2);

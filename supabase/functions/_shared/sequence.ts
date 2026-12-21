@@ -75,6 +75,11 @@ export async function scheduleDueSteps(limit = 200): Promise<{ queued: number; s
     );
     rows.forEach((r) => had.set(`${r.lead_id}:${r.channel}`, (had.get(`${r.lead_id}:${r.channel}`) ?? 0) + 1));
   }
+  // The first step of each channel in a campaign: a store that never got its intro on a channel (it was
+  // dropped from the WhatsApp queue unsent, say) gets the intro in its follow-up's slot, never a
+  // "following up on my message" it never received.
+  const introOf = (c: string, ch: string) =>
+    steps.filter((x) => x.campaign_id === c && x.channel === ch).sort((a, b) => a.step_no - b.step_no)[0];
   const ordinal = (st: Step) =>
     steps.filter((x) => x.campaign_id === st.campaign_id && x.channel === st.channel && x.step_no <= st.step_no).length;
   const templates = await must<{ name: string; language: string; body_text: string | null; status: string | null }[]>(
@@ -111,7 +116,10 @@ export async function scheduleDueSteps(limit = 200): Promise<{ queued: number; s
       skipped++;
       continue;
     }
-    if (aiReady && /\{custom_line\}/i.test(step.body_template ?? "") && !lead.custom_line?.trim() && lead.fit_reason?.trim()) {
+    const firstOnChannel = (had.get(`${lead.id}:${channel}`) ?? 0) === 0;
+    const intro = firstOnChannel && ordinal(step) > 1 ? introOf(d.campaign_id, step.channel) : null;
+    const use: Step = intro ? { ...intro, step_no: step.step_no } : step;
+    if (aiReady && /\{custom_line\}/i.test(use.body_template ?? "") && !lead.custom_line?.trim() && lead.fit_reason?.trim()) {
       if (lineBudget <= 0) {
         await db().rpc("delay_enrollment_step", { p_enrollment_id: d.enrollment_id, p_step_no: d.step_no, p_minutes: 5 });
         skipped++;
@@ -151,12 +159,12 @@ export async function scheduleDueSteps(limit = 200): Promise<{ queued: number; s
       const enr = await maybe<{ sender_id: string | null; email_thread_key: string | null; email_subject: string | null; last_rfc_message_id: string | null }>(
         db().from("enrollments").select("sender_id, email_thread_key, email_subject, last_rfc_message_id").eq("id", d.enrollment_id).maybeSingle(),
       );
-      const inThread = step.is_followup_in_thread && !!enr?.email_subject;
+      const inThread = use.is_followup_in_thread && !!enr?.email_subject;
       row.to_address = lead.email;
       row.subject = inThread
         ? (/^re:/i.test(enr!.email_subject!) ? enr!.email_subject : `Re: ${enr!.email_subject}`)
-        : render(step.subject_template, ctx);
-      row.body = render(step.body_template, ctx);
+        : render(use.subject_template, ctx);
+      row.body = render(use.body_template, ctx);
       if (enr?.sender_id) row.sender_id = enr.sender_id; // follow-ups stay with the first mailbox
       if (inThread) {
         row.thread_key = enr!.email_thread_key;
@@ -164,22 +172,22 @@ export async function scheduleDueSteps(limit = 200): Promise<{ queued: number; s
       }
     } else if (channel === "whatsapp") {
       row.to_address = lead.phone_e164;
-      const params = (step.wa_template_params ?? []).map((p) => render(String(p), ctx).replace(/\{sender_(first_)?name\}/g, settings.owner_name));
-      const tpl = step.wa_template_name
-        ? templates.find((t) => t.name === step.wa_template_name && t.language === (step.wa_template_lang || "en"))
+      const params = (use.wa_template_params ?? []).map((p) => render(String(p), ctx).replace(/\{sender_(first_)?name\}/g, settings.owner_name));
+      const tpl = use.wa_template_name
+        ? templates.find((t) => t.name === use.wa_template_name && t.language === (use.wa_template_lang || "en"))
         : null;
-      if (step.wa_template_name) {
-        row.wa_template = { name: step.wa_template_name, lang: step.wa_template_lang || "en", params };
+      if (use.wa_template_name) {
+        row.wa_template = { name: use.wa_template_name, lang: use.wa_template_lang || "en", params };
       }
-      const text = step.body_template?.trim()
-        ? render(step.body_template, ctx)
+      const text = use.body_template?.trim()
+        ? render(use.body_template, ctx)
         : tpl?.body_text ? fillTemplate(tpl.body_text, params) : "";
       row.body = text.replace(/\{sender_(first_)?name\}/g, settings.owner_name);
       // Without an approved template (or in manual mode) it goes to the manual WhatsApp queue.
-      row.is_manual = settings.whatsapp.send_mode !== "api" || !step.wa_template_name || (tpl?.status ?? "APPROVED") !== "APPROVED";
+      row.is_manual = settings.whatsapp.send_mode !== "api" || !use.wa_template_name || (tpl?.status ?? "APPROVED") !== "APPROVED";
     } else {
       row.to_address = lead.instagram_handle;
-      row.body = render(step.body_template, ctx).replace(/\{sender_(first_)?name\}/g, settings.owner_name);
+      row.body = render(use.body_template, ctx).replace(/\{sender_(first_)?name\}/g, settings.owner_name);
       row.is_manual = true; // cold DMs are always sent by hand (DM queue)
     }
 
