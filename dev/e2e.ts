@@ -671,6 +671,17 @@ section("Follow-ups (two tracks, separate limits, nudges) and the replies view")
   await sb.from("campaigns").update({ status: "done" }).eq("id", tcId);
 }
 
+// A drafted answer that waits 20+ minutes for the owner's yes gets one phone reminder.
+{
+  const anyLead = await sb.from("leads").select("id").eq("do_not_contact", false).limit(1).single();
+  const d = await sb.from("drafts").insert({ lead_id: anyLead.data!.id, channel: "email", body: "Test answer", created_by: "auto" }).select("id").single();
+  await sb.from("drafts").update({ created_at: new Date(Date.now() - 30 * 60_000).toISOString() }).eq("id", d.data!.id);
+  const s1 = await app("run_job", { job: "schedule" });
+  const s2 = await app("run_job", { job: "schedule" });
+  check("a waiting answer gets one reminder, not one every run", (s1.body?.reminders?.reminded ?? 0) >= 1 && s2.body?.reminders?.reminded === 0, { first: s1.body?.reminders, second: s2.body?.reminders });
+  await sb.from("drafts").update({ status: "skipped" }).eq("id", d.data!.id);
+}
+
 const revoke = await app("revoke_agent_key");
 const afterRevoke = await mcp("tools/list");
 check("revoking the key cuts Duet off immediately", revoke.status === 200 && afterRevoke.status === 401, afterRevoke);

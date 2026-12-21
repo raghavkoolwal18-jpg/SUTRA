@@ -33,6 +33,8 @@ const checks = {
   mailbox_today: `select email, paused, today_cap, new_sent_today, followup_cap_today, followup_sent_today from sender_stats`,
   line_sheet_link: `select (value #>> '{}') like '%drive.google.com/file/d/%' as drive_link, (value #>> '{}') like '%1yAQPZHj%' as new_sheet
     from settings where key = 'wholesale_link'`,
+  cron_jobs: `select jobname, schedule from cron.job where jobname like 'sutra-%' order by 1`,
+  cap_ramp: `select value from settings where key in ('cap_ramp', 'wa_daily_cap')`,
   nudges: `select kind, status, count(*) from drafts group by 1, 2 order by 1, 2`,
   queued: `select channel, step_no, count(*) from messages where direction = 'out' and status = 'queued' group by 1, 2 order by 1, 2`,
   ai_state: `select value from settings where key = 'ai_state'`,

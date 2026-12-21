@@ -212,14 +212,16 @@ export async function queueItems(channel: "instagram" | "whatsapp", max = 200): 
     return { paused_until: pausedUntil ?? (settings.kill_switch ? "kill switch" : "channel paused"), ...head, items: [] };
   }
   let q = db().from("messages")
-    .select("id, lead_id, body, step_no, kind, attach_line_sheet, campaign_id, scheduled_for, is_manual, wa_template, leads!inner(store_name, contact_name, city, country, region, instagram_handle, phone_e164, do_not_contact)")
+    .select("id, lead_id, body, step_no, kind, attach_line_sheet, campaign_id, scheduled_for, is_manual, wa_template, leads!inner(store_name, contact_name, city, country, region, instagram_handle, phone_e164, do_not_contact, fit_score)")
     .eq("channel", channel).eq("direction", "out").eq("status", "queued").lt("scheduled_for", istEndOfToday())
     .eq("leads.do_not_contact", false).order("scheduled_for").limit(1000);
   if (wa) q = q.eq("is_manual", true);
   const rows = await must<Row[]>(q);
   // Answers to stores first (no limit), then follow-ups (their allowance), then new intros (the daily cap).
+  // Within each, the best-fit stores first (silver-focused retailers score highest), then the oldest.
   const rank = (r: Row) => (r.kind === "reply" ? 0 : r.kind === "followup" ? 1 : 2);
-  rows.sort((a, b) => rank(a) - rank(b));
+  const fit = (r: Row) => Number((r.leads as Row)?.fit_score ?? 0);
+  rows.sort((a, b) => rank(a) - rank(b) || fit(b) - fit(a) || String(a.scheduled_for).localeCompare(String(b.scheduled_for)));
   let newLeft = Math.max(0, cap - sentNew);
   let fuLeft = wa ? Math.max(0, fuCap - byKind.followup) : 0;
   const picked: Row[] = [];

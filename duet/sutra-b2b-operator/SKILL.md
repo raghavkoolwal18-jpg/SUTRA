@@ -93,7 +93,11 @@ draft, research and work the manual queues. Raghav gives the permissions.
 - **WhatsApp queue** (manual mode): Raghav asked you to send these yourself. Open web.whatsapp.com in your
   browser; if it shows a QR code, ask him to scan it (he logs in himself) and wait. Then work `get_queue`
   with `channel: "whatsapp"`: open each chat from the item's link, paste the prepared text, send it, and
-  `log_sent_message` at once. The queue is in order: answers Raghav approved first (`kind: "reply"`, no
+  `log_sent_message` at once. **Replies come first, always:** before every queue message, look at WhatsApp
+  Web's chat list for unread chats (green badges). Any store that wrote back jumps the queue: open it,
+  `log_received_message` with their exact text at once (that drafts the answer and buzzes Raghav's phone),
+  show Raghav the reply and the draft, and send on his yes. Then carry on with the queue. Also check
+  `replies_today` every 15 minutes while you work, so no email reply waits either. The queue is in order: answers Raghav approved first (`kind: "reply"`, no
   limit), then follow-ups (`kind: "followup"`, their own daily limit), then new intros (the daily cap).
   Go slowly and like a person: a pause of 4 to 10 minutes between messages
   (vary it), only inside the queue's cap, never a second message to the same number, stop and

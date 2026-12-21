@@ -1,6 +1,7 @@
 // Called by pg_cron (pg_net) with the shared x-cron-secret header.
 import { requireCron } from "../_shared/auth.ts";
 import { operatorWatch } from "../_shared/backup.ts";
+import { remindWaitingReplies } from "../_shared/replydraft.ts";
 import { dispatchEmail, dispatchWhatsApp } from "../_shared/dispatch.ts";
 import { runDnsChecks } from "../_shared/dns.ts";
 import { HttpError, json } from "../_shared/http.ts";
@@ -30,7 +31,14 @@ export async function runJob(job: string): Promise<unknown> {
       } catch (e) {
         operator = { error: e instanceof Error ? e.message : String(e) };
       }
-      return { ...steps, operator };
+      // A drafted answer that has waited 20 minutes gets one phone reminder.
+      let reminders: unknown;
+      try {
+        reminders = await remindWaitingReplies();
+      } catch (e) {
+        reminders = { error: e instanceof Error ? e.message : String(e) };
+      }
+      return { ...steps, operator, reminders };
     }
     case "verify-emails": return await verifyPending();
     case "maintenance": return await maintenance();

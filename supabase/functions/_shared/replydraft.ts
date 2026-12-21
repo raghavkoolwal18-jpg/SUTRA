@@ -69,3 +69,28 @@ export async function tellOwnerAboutReply(p: { storeName: string; country?: stri
     tag: `thread-${p.threadId ?? p.storeName}`,
   });
 }
+
+/**
+ * Every few minutes: answers drafted 20+ minutes ago and still waiting for the owner's yes get one reminder
+ * on his phone (all of them in one message), so no store waits long for a reply.
+ */
+export async function remindWaitingReplies(): Promise<{ reminded: number }> {
+  const before = new Date(Date.now() - 20 * 60_000).toISOString();
+  const rows = await must<{ id: string; channel: string; leads: unknown }[]>(
+    db().from("drafts").select("id, channel, leads(store_name)").eq("status", "waiting").eq("kind", "reply")
+      .is("reminded_at", null).lt("created_at", before).order("created_at").limit(20),
+  );
+  if (!rows.length) return { reminded: 0 };
+  const names = rows.map((r) => {
+    const l = r.leads as { store_name?: string } | { store_name?: string }[] | null;
+    return (Array.isArray(l) ? l[0]?.store_name : l?.store_name) ?? "a store";
+  });
+  await notify({
+    type: "draft_ready",
+    title: `${rows.length === 1 ? "A reply is" : `${rows.length} replies are`} waiting for your yes`,
+    body: `${names.slice(0, 4).join(", ")}${names.length > 4 ? "…" : ""}: the answer${rows.length === 1 ? " is" : "s are"} ready. Tap to send.`,
+    url: "/replies",
+  });
+  await db().from("drafts").update({ reminded_at: new Date().toISOString() }).in("id", rows.map((r) => r.id));
+  return { reminded: rows.length };
+}
