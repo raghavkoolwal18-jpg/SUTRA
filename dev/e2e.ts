@@ -235,7 +235,10 @@ check("invalid email was never sent", (bounced.data ?? []).length === 0);
 // ---------------------------------------------------------------------------
 section("Reply comes in → Duet drafts → owner approves → Duet sends");
 // The line sheet lives in Google Drive; its link is a setting (a test one here, never fetched in test mode).
-await sb.from("settings").upsert({ key: "wholesale_link", value: "https://drive.google.com/file/d/TESTFILEid1234567890/view?usp=sharing" });
+const badLink = await tool("set_line_sheet_link", { link: "https://example.com/sheet.pdf" });
+const goodLink = await tool("set_line_sheet_link", { link: "https://drive.google.com/file/d/TESTFILEid1234567890/view?usp=drivesdk" });
+const savedLink = await sb.from("settings").select("value").eq("key", "wholesale_link").single();
+check("Duet can save the line-sheet link (Drive file links only)", badLink.isError && !goodLink.isError && String(savedLink.data?.value).includes("TESTFILEid1234567890"), { bad: badLink.text, good: goodLink.text });
 const first = sent.data![0];
 const { data: settingsRow } = await sb.from("settings").select("value").eq("key", "mock_inbox").maybeSingle();
 await sb.from("settings").upsert({ key: "mock_inbox", value: [...((settingsRow?.value as unknown[]) ?? []), {

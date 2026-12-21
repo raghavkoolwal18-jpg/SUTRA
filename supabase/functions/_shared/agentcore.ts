@@ -11,7 +11,7 @@ import { notify } from "./notify.ts";
 import { operatorView } from "./operator.ts";
 import { sendDraft } from "./send.ts";
 import { draftAnswer, tellOwnerAboutReply } from "./replydraft.ts";
-import { HAS_LINE_SHEET } from "./linesheet.ts";
+import { driveFileId, HAS_LINE_SHEET } from "./linesheet.ts";
 import { getSettings, setSetting } from "./settings.ts";
 import { tierLimit, windowOpenUntil } from "./whatsapp.ts";
 
@@ -249,6 +249,17 @@ export async function queueItems(channel: "instagram" | "whatsapp", max = 200): 
     };
   });
   return { paused_until: null, ...head, items };
+}
+
+/** Save the line sheet's Google Drive link (only a Drive file link is accepted). */
+export async function setLineSheetLink(link: string, actor: Actor): Promise<Row> {
+  const v = link.trim();
+  const id = driveFileId(v);
+  if (!/^https:\/\/drive\.google\.com\//.test(v) || !id) throw new HttpError(400, "Give the Google Drive file link of the PDF, like https://drive.google.com/file/d/<id>/view");
+  const clean = `https://drive.google.com/file/d/${id}/view?usp=sharing`;
+  await setSetting("wholesale_link", clean);
+  await logEvent("line_sheet_link_set", actor, { file_id_start: id.slice(0, 6) });
+  return { wholesale_link: clean, saved: true };
 }
 
 /** The store has the line sheet now (its stage moves on unless it is already further along). */

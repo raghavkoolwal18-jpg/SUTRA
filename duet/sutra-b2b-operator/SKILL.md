@@ -158,7 +158,8 @@ About the line sheet (version of 21 Dec 2026), so you can answer questions about
   Bracelets & Bangles 5, Brooches 14, Pendants & Charms 36, Buttons 5. Every design has a code such as SUT-NK-001.
 - Stores order by emailing the codes and quantities. Prices are wholesale, per piece or per set, in INR.
   Quote only prices printed in the sheet; never work out a discount or delivery date yourself.
-- Only the current link in Settings (`wholesale_link`) is valid. Never send an older link.
+- Only the current link in Settings (`wholesale_link`) is valid. Never send an older link. When Raghav gives you a
+  new line-sheet link, save it yourself with `set_line_sheet_link`.
 
 ## Reply playbook
 
@@ -223,6 +224,7 @@ For each store:
 
 ## Tools at a glance
 
+- Settings: `set_line_sheet_link` (the line-sheet PDF's Drive link)
 - Read: `get_summary`, `replies_today`, `followups_today`, `list_conversations`, `get_conversation`, `search_leads`, `get_lead`, `get_queue`,
   `get_capacity`, `get_stats`, `research_summary`, `stores_todo`, `list_stores`, `check_store_duplicates`
 - Write (safe): `classify_reply`, `create_reply_draft`, `skip_draft`, `update_lead`, `import_leads`,

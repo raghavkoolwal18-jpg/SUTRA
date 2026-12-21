@@ -115,6 +115,12 @@ export const TOOLS: Tool[] = [
     run: () => followupsOverview(),
   },
   {
+    name: "set_line_sheet_link", title: "Set the line-sheet link", annotations: WRITE,
+    description: "Save the Google Drive link of the current line-sheet PDF (shared 'anyone with the link') in Settings. The app attaches this PDF to email replies and shows the link where needed. Use it when the owner gives you a new line-sheet link.",
+    inputSchema: obj({ link: { type: "string", description: "https://drive.google.com/file/d/<id>/view..." } }, ["link"]),
+    run: (a) => core.setLineSheetLink(String(a.link ?? ""), "agent"),
+  },
+  {
     name: "list_conversations", title: "List conversations", annotations: READ,
     description: "Threads (newest reply first) with their last messages and any waiting draft. Use needs_action=true to get replies that still need an answer.",
     inputSchema: obj({
