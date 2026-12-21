@@ -9,6 +9,14 @@ export interface SendRequest {
   /** Provider id of the message we are replying to (Graph createReply). */
   replyToExternalId?: string | null;
   listUnsubscribe?: string | null;
+  /** Files to attach (the line-sheet PDF). */
+  attachments?: MailAttachment[];
+}
+
+export interface MailAttachment {
+  name: string;
+  contentType: string;
+  bytes: Uint8Array;
 }
 
 export interface SentInfo {

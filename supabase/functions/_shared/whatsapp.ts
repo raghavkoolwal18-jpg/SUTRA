@@ -75,6 +75,24 @@ export async function sendText(toE164: string, text: string): Promise<string> {
   return body.messages?.[0]?.id;
 }
 
+/** A document (the line-sheet PDF, by its download link) with the message as its caption. */
+export async function sendDocument(toE164: string, link: string, filename: string, caption: string): Promise<string> {
+  if (MOCK_PROVIDERS) return `wamid.mock.${crypto.randomUUID()}`;
+  const s = await getSettings();
+  if (!s.whatsapp.phone_number_id) throw new WhatsAppError("WhatsApp phone number id is missing");
+  const body = await waCall(`${s.whatsapp.phone_number_id}/messages`, {
+    method: "POST",
+    body: JSON.stringify({
+      messaging_product: "whatsapp",
+      recipient_type: "individual",
+      to: digits(toE164),
+      type: "document",
+      document: { link, filename, caption: caption.slice(0, 1024) },
+    }),
+  });
+  return body.messages?.[0]?.id;
+}
+
 /** Fill {{1}}, {{2}} … in a template body for display and for the wa.me fallback. */
 export function fillTemplate(bodyText: string, params: string[]): string {
   return bodyText.replace(/\{\{(\d+)\}\}/g, (_m, i) => params[Number(i) - 1] ?? "");

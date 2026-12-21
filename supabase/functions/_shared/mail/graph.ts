@@ -1,6 +1,7 @@
 // Microsoft Graph provider (Microsoft 365 mailboxes).
 import { htmlToText, parseFrom } from "./parse.ts";
-import { type InboundMail, MailAuthError, MailSendError, type SendRequest, type SentInfo } from "./types.ts";
+import { type InboundMail, type MailAttachment, MailAuthError, MailSendError, type SendRequest, type SentInfo } from "./types.ts";
+import { b64Big } from "./mime.ts";
 
 const API = "https://graph.microsoft.com/v1.0/me";
 const PREFER = 'outlook.body-content-type="text", IdType="ImmutableId"';
@@ -23,6 +24,41 @@ async function call(token: string, path: string, init: RequestInit = {}) {
     throw new MailSendError(msg, res.status === 400, /5\.7\.\d/.exec(msg)?.[0] ?? null);
   }
   return body;
+}
+
+/**
+ * Attach a file to a draft. Up to 3 MB goes in one request; anything bigger (the line sheet is about 7 MB)
+ * through an upload session, in pieces of 3.125 MiB (a multiple of 320 KiB, as Graph requires).
+ */
+async function graphAttach(token: string, draftId: string, a: MailAttachment): Promise<void> {
+  const path = `/messages/${encodeURIComponent(draftId)}/attachments`;
+  if (a.bytes.length < 3 * 1024 * 1024) {
+    await call(token, path, {
+      method: "POST",
+      body: JSON.stringify({ "@odata.type": "#microsoft.graph.fileAttachment", name: a.name, contentType: a.contentType, contentBytes: b64Big(a.bytes) }),
+    });
+    return;
+  }
+  const session = await call(token, `${path}/createUploadSession`, {
+    method: "POST",
+    body: JSON.stringify({ AttachmentItem: { attachmentType: "file", name: a.name, size: a.bytes.length, contentType: a.contentType } }),
+  });
+  const url = String(session.uploadUrl ?? "");
+  if (!url) throw new MailSendError("Microsoft didn't open an upload for the attachment");
+  const piece = 10 * 327_680;
+  for (let start = 0; start < a.bytes.length; start += piece) {
+    const chunk = a.bytes.subarray(start, Math.min(start + piece, a.bytes.length));
+    // The upload URL carries its own authorisation: no Authorization header.
+    const res = await fetch(url, {
+      method: "PUT",
+      headers: { "Content-Type": "application/octet-stream", "Content-Range": `bytes ${start}-${start + chunk.length - 1}/${a.bytes.length}` },
+      body: chunk.slice().buffer as ArrayBuffer,
+    });
+    if (!res.ok && res.status !== 201 && res.status !== 200) {
+      throw new MailSendError(`Attachment upload failed (${res.status}): ${(await res.text()).slice(0, 200)}`);
+    }
+    await res.body?.cancel();
+  }
 }
 
 export async function graphSend(token: string, req: SendRequest): Promise<SentInfo> {
@@ -48,6 +84,7 @@ export async function graphSend(token: string, req: SendRequest): Promise<SentIn
       }),
     });
   }
+  for (const a of req.attachments ?? []) await graphAttach(token, draft.id, a);
   await call(token, `/messages/${encodeURIComponent(draft.id)}/send`, { method: "POST", body: "{}" });
   let rfc = draft.internetMessageId ?? null;
   let conversation = draft.conversationId ?? null;

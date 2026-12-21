@@ -368,6 +368,8 @@ const ACTIONS: Record<string, (c: Ctx) => Promise<unknown>> = {
   followups_overview: async () => await followupsOverview(),
   set_followup_limits: setFollowupLimits,
   check_nudges: async () => await createNudges(),
+  set_draft_line_sheet: async ({ p }) => await must(db().from("drafts").update({ attach_line_sheet: p.attach === true })
+    .eq("id", id(p.draft_id, "draft_id")).eq("status", "waiting").neq("channel", "instagram").select("id, attach_line_sheet").single()),
   stats: async ({ p }) => await core.stats({ group_by: opt(p.group_by), range: opt(p.range) }),
 
   pause: async ({ p }) => await core.pause(p as never, "owner"),

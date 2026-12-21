@@ -12,7 +12,7 @@ import { Badge, Button, Card, ChannelIcon, CopyButton, Empty, Loading, Progress,
 
 type Tab = "instagram" | "whatsapp" | "approvals";
 interface QueueItem {
-  message_id: string; lead_id: string; store: string; city: string | null; country: string | null; message: string; step_no: number | null;
+  message_id: string; lead_id: string; store: string; city: string | null; country: string | null; message: string; step_no: number | null; kind?: string; attach_line_sheet?: boolean;
   instagram_handle?: string; profile_url?: string; phone?: string; wa_link?: string;
 }
 interface Queue { paused_until: string | null; cap: number; sent_today: number; items: QueueItem[] }
@@ -90,6 +90,9 @@ function ManualQueue({ channel }: { channel: "instagram" | "whatsapp" }) {
               <div className="text-xs text-muted">{[place(item.city, item.country), item.instagram_handle ? `@${item.instagram_handle}` : item.phone, item.step_no ? `step ${item.step_no}` : null].filter(Boolean).join(" · ")}</div>
             </div>
           </div>
+          {item.attach_line_sheet && (
+            <div className="mt-3 rounded-xl border border-gold/50 bg-gold-soft/60 p-2.5 text-sm">📎 Attach the <b>line sheet PDF</b> in this chat first, then paste this text as its caption.</div>
+          )}
           <div className="mt-3 whitespace-pre-wrap rounded-xl bg-sand/50 p-3 text-sm leading-relaxed">{item.message}</div>
           <div className="mt-3 flex flex-wrap gap-2">
             <CopyButton text={item.message} label="Copy text" />

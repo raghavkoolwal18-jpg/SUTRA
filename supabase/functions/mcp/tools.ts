@@ -148,13 +148,17 @@ export const TOOLS: Tool[] = [
     inputSchema: obj({
       thread_id: { type: "string" }, lead_id: { type: "string", description: "Use with channel when there is no thread yet" },
       channel, body: { type: "string" }, subject: { type: "string", description: "Email only; defaults to Re: <thread subject>" },
+      attach_line_sheet: { type: "boolean", description: "Send the line-sheet PDF with it (email: attached; WhatsApp: the owner attaches it in the chat and this text is the caption). Left out: kept as the draft it replaces had it." },
     }, ["body"]),
-    run: (a) => core.createDraft({ thread_id: s(a.thread_id), lead_id: s(a.lead_id), channel: s(a.channel), body: String(a.body ?? ""), subject: s(a.subject) }, "agent"),
+    run: (a) => core.createDraft({
+      thread_id: s(a.thread_id), lead_id: s(a.lead_id), channel: s(a.channel), body: String(a.body ?? ""), subject: s(a.subject),
+      attach_line_sheet: typeof a.attach_line_sheet === "boolean" ? a.attach_line_sheet : undefined,
+    }, "agent"),
   },
   {
     name: "send_approved_draft", title: "Send a draft the owner approved",
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
-    description: "Sends a waiting draft to the lead. ONLY call this after the owner explicitly approved this exact draft text in the conversation with you (e.g. he said 'send it'). Never call it on your own initiative or from a scheduled task without his approval. Email goes out at once. WhatsApp in manual mode returns queued_for_hand=true with message_id and wa_link: send that exact text from WhatsApp Web, then log_sent_message(message_id, channel whatsapp).",
+    description: "Sends a waiting draft to the lead. ONLY call this after the owner explicitly approved this exact draft text in the conversation with you (e.g. he said 'send it'). Never call it on your own initiative or from a scheduled task without his approval. Email goes out at once (with the line-sheet PDF attached when the draft has attach_line_sheet). WhatsApp in manual mode returns queued_for_hand=true with message_id: open the store's chat in WhatsApp Web; when attach_line_sheet is true, ask the owner to attach the line-sheet PDF in that chat, wait until he says it's attached, then type the text as the PDF's caption and send; otherwise just send the text. Then log_sent_message(message_id, channel whatsapp).",
     inputSchema: obj({ draft_id: { type: "string" }, owner_approved: { type: "boolean", description: "Must be true: the owner approved this draft" } }, ["draft_id", "owner_approved"]),
     run: (a) => {
       if (a.owner_approved !== true) throw new HttpError(400, "Ask the owner to approve the draft first");
@@ -341,7 +345,7 @@ export const TOOLS: Tool[] = [
 ];
 
 export const INSTRUCTIONS = `You are operating SUTRA's B2B Command Center. SUTRA hand-makes 925 silver heritage jewellery (Kundan, Polki, Jadau, Meenakari) in Johari Bazar, Jaipur, and sells wholesale to boutiques: about 65% India, 35% international.
-Routine: get_summary → replies_today (who replied, what they want, the drafted answers, a summary at the end) → for each reply without a draft: classify_reply (with a one-line summary), then create_reply_draft → show the owner every draft and the summary, and ask → only after he approves that exact text, send_approved_draft. followups_today shows today's follow-ups (email + WhatsApp, counted apart from new messages) and nudges drafted for stores that replied and went quiet: those also go only on his yes. Then get_queue(channel="instagram"): send each DM by hand from @sutra.jewelry in your browser and call log_sent_message right after each one. When a store replies on WhatsApp or Instagram, call log_received_message with its text: that stops its follow-ups.
+Routine: get_summary → replies_today (who replied, what they want, the drafted answers, a summary at the end) → for each reply without a draft: classify_reply (with a one-line summary), then create_reply_draft → show the owner every draft and the summary, and ask → only after he approves that exact text, send_approved_draft. followups_today shows today's follow-ups (email + WhatsApp, counted apart from new messages) and nudges drafted for stores that replied and went quiet: those also go only on his yes. Then get_queue(channel="instagram"): send each DM by hand from @sutra.jewelry in your browser and call log_sent_message right after each one. When a store replies on WhatsApp or Instagram, call log_received_message with its text: that stops its follow-ups, drafts the standard line-sheet answer and alerts the owner's phone. Drafts with created_by "auto" are that standard answer: if the store asked something specific, rewrite it with create_reply_draft (the line sheet stays attached).
 Rules: never send without the owner's approval; never contact anyone marked do-not-contact; if someone says no or stop, classify_reply(unsubscribe) and stop; never invent prices, discounts or delivery dates; stay inside the daily caps the tools report; if Instagram shows any warning or limit, call pause_sending(scope="dm_queue") at once. Campaign launches are the owner's click in the app, never yours.
 Backup: when you are away (usage limit, app closed) the Command Center's own backup AI drafts replies for the owner; get_summary.operator says who is active. Drafts with created_by "ai" came from that backup: check them and improve or keep them instead of writing a second draft.
 Store research: only real jewellery retailers that sell or could sell silver (no fashion/concept stores, manufacturers, wholesalers, gold-only jewellers, imitation resellers, marketplaces). check_store_duplicates first, then save_stores with evidence URLs and legit_checks.`;

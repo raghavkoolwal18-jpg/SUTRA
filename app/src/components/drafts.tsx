@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
-import { Bot, ExternalLink, Send, Sparkles } from "lucide-react";
+import { Bot, ExternalLink, Paperclip, Send, Sparkles } from "lucide-react";
 import { api } from "../lib/api";
 import { CHANNEL_LABEL, errorText } from "../lib/format";
 import { Badge, Button, ChannelIcon, Confirm, Input, Textarea, useToast } from "./ui";
@@ -16,6 +16,8 @@ export interface DraftLite {
   error?: string | null;
   /** The queued WhatsApp message of an approved draft. */
   message_id?: string | null;
+  /** The line-sheet PDF goes with it. */
+  attach_line_sheet?: boolean;
 }
 
 interface SendResult { message_id: string; queued_for_hand?: boolean; wa_link?: string }
@@ -46,13 +48,20 @@ export function DraftEditor({ d, store, phone, onDone }: { d: DraftLite; store: 
     onError: (e) => toast.bad(errorText(e)),
   });
   const approved = d.status === "approved";
+  const [attach, setAttach] = useState(!!d.attach_line_sheet);
+  useEffect(() => setAttach(!!d.attach_line_sheet), [d.id, d.attach_line_sheet]);
+  const toggle = useMutation({
+    mutationFn: (v: boolean) => api("set_draft_line_sheet", { draft_id: d.id, attach: v }),
+    onMutate: (v) => setAttach(v),
+    onError: (e) => { toast.bad(errorText(e)); setAttach(!!d.attach_line_sheet); },
+  });
   const link = handLink ?? (phone ? `https://wa.me/${phone.replace(/\D/g, "")}?text=${encodeURIComponent(d.body)}` : null);
   const markSent = useMutation({
     mutationFn: () => api("log_touch", { message_id: d.message_id, channel: "whatsapp" }),
     onSuccess: () => { toast.ok("Marked as sent"); onDone(); },
     onError: (e) => toast.bad(errorText(e)),
   });
-  const who = d.by === "agent" ? <><Bot className="size-3" />Duet</> : d.by === "ai" ? <><Sparkles className="size-3" />{d.kind === "nudge" ? "Follow-up" : "Backup AI"}</> : "You";
+  const who = d.by === "agent" ? <><Bot className="size-3" />Duet</> : d.by === "auto" ? <><Sparkles className="size-3" />Ready-made</> : d.by === "ai" ? <><Sparkles className="size-3" />{d.kind === "nudge" ? "Follow-up" : "Backup AI"}</> : "You";
   return (
     <div className="rounded-2xl border border-maroon/30 bg-maroon-soft/40 p-3">
       <div className="mb-2 flex flex-wrap items-center gap-2 text-xs">
@@ -64,6 +73,14 @@ export function DraftEditor({ d, store, phone, onDone }: { d: DraftLite; store: 
       </div>
       {d.channel === "email" && <Input className="mb-2 h-9" value={subject} onChange={(e) => setSubject(e.target.value)} placeholder="Subject" />}
       <Textarea value={body} onChange={(e) => setBody(e.target.value)} rows={Math.min(10, Math.max(3, Math.ceil(body.length / 60)))} />
+      {d.channel !== "instagram" && (
+        <label className="mt-2 flex cursor-pointer items-center gap-2 text-sm">
+          <input type="checkbox" className="size-4 accent-[#6B1E2E]" checked={attach} disabled={approved || toggle.isPending}
+            onChange={(e) => toggle.mutate(e.target.checked)} />
+          <Paperclip className="size-4 text-maroon" />
+          <span>Line sheet PDF {d.channel === "email" ? "attached" : "(attach it in the chat; this text is its caption)"}</span>
+        </label>
+      )}
       <div className="mt-2 flex flex-wrap gap-2">
         {!approved && <Button variant="primary" className="flex-1" onClick={() => setAsk(true)} disabled={!body.trim()}><Send className="size-4" />Yes, send</Button>}
         {(approved || handLink) && d.channel === "whatsapp" && link && (
@@ -78,8 +95,8 @@ export function DraftEditor({ d, store, phone, onDone }: { d: DraftLite; store: 
       </div>
       <Confirm open={ask} onClose={() => setAsk(false)} title="Send this?" confirmLabel={d.channel === "whatsapp" ? "Yes, approve" : "Yes, send now"} loading={send.isPending} onConfirm={() => send.mutate()}
         body={d.channel === "email"
-          ? <>It goes to <b>{store}</b> by email now, in the same thread, with your signature.</>
-          : <>It goes to <b>{store}</b> on WhatsApp. WhatsApp is in manual mode, so it waits first in the WhatsApp queue: Duet (or you) sends it from WhatsApp and marks it sent.</>} />
+          ? <>It goes to <b>{store}</b> by email now, in the same thread, with your signature{attach ? " and the line sheet PDF attached" : ""}.</>
+          : <>It goes to <b>{store}</b> on WhatsApp, first in the WhatsApp queue. {attach ? "Duet will ask you to attach the line sheet in their chat, then adds this text as the caption and sends it." : "Duet (or you) sends it from WhatsApp and marks it sent."}</>} />
     </div>
   );
 }

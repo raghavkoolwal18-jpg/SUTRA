@@ -6,6 +6,7 @@ import { checkSenderBounces, pauseSender } from "./health.ts";
 import { type InboundMail, listInbox, MailAuthError } from "./mail/index.ts";
 import { isAutoReply, parseBounce, stripQuoted } from "./mail/parse.ts";
 import { notify } from "./notify.ts";
+import { draftAnswer, tellOwnerAboutReply } from "./replydraft.ts";
 import { activeOperator, describeAiError, keywordClassify, noteAiFailure } from "./operator.ts";
 import { getSettings } from "./settings.ts";
 import type { Lead, Sender } from "./types.ts";
@@ -26,7 +27,7 @@ export interface InboundInput {
   classification?: Classification | null;
 }
 
-const CLASS_LABEL: Record<string, string> = {
+export const CLASS_LABEL: Record<string, string> = {
   interested: "Interested", question: "Question", not_now: "Not now", wrong_person: "Wrong person",
   unsubscribe: "Unsubscribe", auto_reply: "Auto-reply", other: "Reply",
 };
@@ -63,14 +64,19 @@ export async function writeAiDraft(thread: DraftThread, lead: Lead, lines: Threa
 /** Saves the backup AI's draft (it replaces an older waiting draft on the thread). Null when it wrote none. */
 export async function saveAiDraft(thread: DraftThread, lead: Lead, draft: Assist): Promise<Record<string, unknown> | null> {
   if (!draft.needs_reply || !draft.body) return null;
+  let attach = false;
   if (thread.id) {
+    // A rewrite keeps the line sheet the draft it replaces was carrying.
+    const prev = await maybe<{ attach_line_sheet: boolean }>(db().from("drafts").select("attach_line_sheet").eq("thread_id", thread.id)
+      .eq("status", "waiting").order("created_at", { ascending: false }).limit(1).maybeSingle());
+    attach = !!prev?.attach_line_sheet;
     await db().from("drafts").update({ status: "skipped", updated_at: new Date().toISOString() }).eq("thread_id", thread.id).eq("status", "waiting");
   }
   const subject = thread.channel === "email"
     ? (draft.subject.trim() || (thread.subject ? `Re: ${thread.subject.replace(/^re:\s*/i, "")}` : null))
     : null;
   return await must<Record<string, unknown>>(db().from("drafts").insert({
-    thread_id: thread.id, lead_id: lead.id, channel: thread.channel, subject, body: draft.body, created_by: "ai",
+    thread_id: thread.id, lead_id: lead.id, channel: thread.channel, subject, body: draft.body, created_by: "ai", attach_line_sheet: attach,
   }).select("*").single());
 }
 
@@ -131,18 +137,18 @@ export async function recordInbound(input: InboundInput): Promise<{ message_id: 
 
   if (classification === "auto_reply") return { message_id: data.id, classification };
 
-  const flag = lead.country ? ` · ${lead.country}` : "";
-  await notify({
-    type: classification === "interested" ? "interested" : "new_reply",
-    title: `${classification === "interested" ? "🔥 Interested: " : ""}${lead.store_name}${flag}`,
-    body: `${input.channel === "email" ? "Email" : input.channel === "whatsapp" ? "WhatsApp" : "Instagram"} · ${CLASS_LABEL[classification ?? "other"] ?? "Reply"}: ${input.body.replace(/\s+/g, " ").slice(0, 120)}`,
-    url: `/inbox?thread=${data.thread_id ?? ""}`,
-    tag: `thread-${data.thread_id ?? data.id}`,
-  });
-
+  // The answer is drafted now: the backup AI's when it wrote one, otherwise the standard line-sheet reply.
+  // Either way the line sheet goes with it (unless they already have it), and the owner is told.
   if (assist && settings.ai.auto_draft && classification !== "unsubscribe") {
     await saveAiDraft({ id: data.thread_id, channel: input.channel, subject: input.subject ?? null }, lead, assist);
   }
+  let drafted: { attach: boolean } | null = null;
+  try {
+    drafted = await draftAnswer({ leadId: lead.id, channel: input.channel, threadId: data.thread_id, classification, receivedAt: new Date(Date.now() - 60_000).toISOString() });
+  } catch (e) {
+    console.error("auto draft failed", e instanceof Error ? e.message : e);
+  }
+  await tellOwnerAboutReply({ storeName: lead.store_name, country: lead.country, channel: input.channel, body: input.body, classification, threadId: data.thread_id, drafted });
   return { message_id: data.id, classification };
 }
 

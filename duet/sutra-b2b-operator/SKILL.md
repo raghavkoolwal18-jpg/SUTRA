@@ -120,33 +120,35 @@ with `create_reply_draft` (a new draft replaces the waiting one), or `skip_draft
 for one conversation, and never treat a backup draft as approved: Raghav's OK on the exact text is still
 needed.
 
-## Sending the line sheet on WhatsApp
+## A store replies: the answer with the line sheet
 
-Raghav wants this automatic, with his OK before each send. When a store replies on WhatsApp with any
-interest ("ok", "yes", "send it", "what's the price"):
-1. `log_received_message` (stops its follow-ups), then `classify_reply` = interested.
-2. Prepare the standard line-sheet message below, with the line-sheet link (`wholesale_link` in Settings).
-   Don't try to attach the PDF through WhatsApp Web: the upload fails from the browser. The link opens the
-   same PDF on their phone.
-3. Ask Raghav in one line: "<store> replied "<their text>". Send the line sheet?" Send nothing until he says yes.
-4. On his yes, open their chat in WhatsApp Web, type the message, send it, then `log_sent_message` with the
-   text you sent (lead_id, channel whatsapp), and `update_lead` stage `line_sheet_sent`.
+The moment a store replies, the app drafts the standard answer with the **line-sheet PDF** going along
+(`created_by: "auto"`, `attach_line_sheet: true`) and Raghav's phone gets "Reply from <store>". Email
+replies are picked up from the mailbox by themselves; WhatsApp replies reach the app when you log them.
 
-Standard line-sheet message (keep it as is, apart from the link):
+1. On WhatsApp, `log_received_message` with their exact text (stops their follow-ups, drafts the answer,
+   alerts Raghav). Then `classify_reply` with a one-line `summary`.
+2. If they asked something specific (MOQ, shipping, a design), rewrite the draft with `create_reply_draft`
+   so it answers them; the line sheet stays attached. A plain "ok / yes / send it" keeps the standard text.
+   Never make up prices, MOQ or delivery dates.
+3. Show Raghav: "<store> (<channel>) replied "<their text>". Draft: "<text>" + line sheet PDF. Send?"
+   Send nothing until he says yes.
+4. On his yes, `send_approved_draft`:
+   - **Email**: it goes at once from the mailbox, in the same thread, with the PDF attached.
+   - **WhatsApp**: it returns `queued_for_hand` with `message_id` and `attach_line_sheet: true`. Open the
+     store's chat in WhatsApp Web and tell Raghav: "Please attach the line sheet PDF in <store>'s chat."
+     Wait until he says it's attached, then type the draft text **as the caption** of the PDF and send.
+     Then `log_sent_message(message_id, channel whatsapp)`. Never paste the Drive link instead of the PDF
+     unless Raghav says so.
+5. The store moves to "line sheet sent" by itself. Items with `attach_line_sheet: true` in `get_queue`
+   follow the same steps.
 
-> Hi! Here's the SUTRA wholesale line sheet with our current silver designs and wholesale prices: {link}
+The standard WhatsApp caption (Raghav's words; keep it as is):
+
+> Hi! Here's the SUTRA wholesale line sheet with our current silver designs and wholesale prices.
 > We also take custom orders. More designs are launching soon and we'll keep updating this, so just message us here if you'd like to see what's new. If you'd rather talk, feel free to call us on this number anytime.
 
-If `wholesale_link` is empty, tell Raghav the link is missing instead of sending.
-
-About the line sheet (new version, 19 Dec 2026), so you can answer questions about it:
-- It's made for phones: tall pages, one design per page with a large photo, extra views, the code,
-  material and wholesale price. 106 pages: cover, a tappable Index, How to order, then 7 collections.
-- 95 designs: Necklaces & Chokers 14, Earrings 4, Rings 17, Bracelets & Bangles 5, Brooches 14,
-  Pendants & Charms 36, Buttons 5. Every design has a code such as SUT-NK-001.
-- Stores order by emailing the codes and quantities. Prices are wholesale, per piece or per set, in INR.
-  Quote only prices printed in the sheet; never work out a discount or delivery date yourself.
-- Only the current link in Settings (`wholesale_link`) is valid. Never send the old link.
+If `wholesale_link` in Settings is empty, the PDF can't be attached to emails: tell Raghav.
 
 ## Reply playbook
 

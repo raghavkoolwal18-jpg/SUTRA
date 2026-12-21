@@ -234,6 +234,8 @@ check("invalid email was never sent", (bounced.data ?? []).length === 0);
 
 // ---------------------------------------------------------------------------
 section("Reply comes in → Duet drafts → owner approves → Duet sends");
+// The line sheet lives in Google Drive; its link is a setting (a test one here, never fetched in test mode).
+await sb.from("settings").upsert({ key: "wholesale_link", value: "https://drive.google.com/file/d/TESTFILEid1234567890/view?usp=sharing" });
 const first = sent.data![0];
 const { data: settingsRow } = await sb.from("settings").select("value").eq("key", "mock_inbox").maybeSingle();
 await sb.from("settings").upsert({ key: "mock_inbox", value: [...((settingsRow?.value as unknown[]) ?? []), {
@@ -243,6 +245,11 @@ await sb.from("settings").upsert({ key: "mock_inbox", value: [...((settingsRow?.
 }] });
 const poll = await app("run_job", { job: "poll-inbox" });
 check("inbox poll picked up the reply", poll.status === 200 && poll.body.received === 1, poll.body);
+const autoDraft = await sb.from("drafts").select("id, created_by, attach_line_sheet, body, status").eq("lead_id", first.lead_id).eq("status", "waiting").maybeSingle();
+check("a reply gets the standard answer drafted at once, with the line sheet going along",
+  autoDraft.data?.created_by === "auto" && autoDraft.data?.attach_line_sheet === true && /line sheet/i.test(autoDraft.data?.body ?? ""), autoDraft.data);
+const alert = await sb.from("events").select("payload").eq("type", "notification").order("created_at", { ascending: false }).limit(5);
+check("the owner gets a phone alert: 'Reply from <store>'", (alert.data ?? []).some((e: any) => /Reply from/.test(e.payload?.title ?? "")), alert.data);
 const convs = await tool("list_conversations", { needs_action: true });
 check("Duet sees the reply as needing action", !convs.isError && convs.data.length >= 1, convs.text);
 const thread = convs.data[0];
@@ -264,6 +271,9 @@ const ok = await tool("send_approved_draft", { draft_id: draft.data.id, owner_ap
 check("approved draft sent in the same thread", !ok.isError && !!ok.data.message_id, ok.text);
 const reply = await sb.from("messages").select("*").eq("id", ok.data.message_id).single();
 check("reply kept the thread and subject", reply.data?.thread_key === first.thread_key && /^Re:/i.test(reply.data?.subject ?? ""), reply.data);
+const afterSheet = await sb.from("leads").select("stage").eq("id", first.lead_id).single();
+check("Duet's rewrite kept the line sheet: the email went with the PDF and the store is now 'line sheet sent'",
+  reply.data?.attach_line_sheet === true && afterSheet.data?.stage === "line_sheet_sent", { msg: reply.data?.attach_line_sheet, stage: afterSheet.data });
 const enr = await sb.from("enrollments").select("status").eq("lead_id", first.lead_id).single();
 check("their reply stopped the sequence for that lead", enr.data?.status === "replied", enr.data);
 
@@ -619,6 +629,9 @@ section("Follow-ups (two tracks, separate limits, nudges) and the replies view")
 
   // A store replies, we answer, then nothing for 4 days: a nudge is drafted for the owner's OK.
   await tool("log_received_message", { lead_id: tlId, channel: "whatsapp", body: "Please send me the line sheet", received_at: ago(5) });
+  const waAuto = await sb.from("drafts").select("created_by, attach_line_sheet, channel, body").eq("lead_id", tlId).eq("status", "waiting").maybeSingle();
+  check("a WhatsApp reply Duet logs gets the line-sheet answer drafted too (PDF attached in the chat, text as caption)",
+    waAuto.data?.created_by === "auto" && waAuto.data?.attach_line_sheet === true && waAuto.data?.channel === "whatsapp" && !/https?:/.test(waAuto.data?.body ?? ""), waAuto.data);
   await tool("log_sent_message", { lead_id: tlId, channel: "whatsapp", body: "Here it is! https://example.test/sheet", sent_at: ago(4) });
   await sb.from("leads").update({ stage: "line_sheet_sent" }).eq("id", tlId);
   const m1 = await app("run_job", { job: "maintenance" });
@@ -638,6 +651,7 @@ section("Follow-ups (two tracks, separate limits, nudges) and the replies view")
     !sentNudge.isError && sentNudge.data?.queued_for_hand === true && /wa\.me/.test(sentNudge.data?.wa_link ?? ""), sentNudge.text);
   const waq = await tool("get_queue", { channel: "whatsapp" });
   check("it is first in the WhatsApp queue", !waq.isError && waq.data?.items?.[0]?.message_id === sentNudge.data?.message_id && waq.data?.items?.[0]?.kind === "reply", waq.data?.items?.slice(0, 2));
+  check("a nudge carries no line sheet (they have it)", waq.data?.items?.[0]?.attach_line_sheet === false, waq.data?.items?.[0]);
   await tool("log_sent_message", { message_id: sentNudge.data!.message_id, channel: "whatsapp" });
   const nudgeAfter = await sb.from("drafts").select("status").eq("id", nudge.data!.id).single();
   check("once sent by hand, the nudge shows as sent", nudgeAfter.data?.status === "sent", nudgeAfter.data);

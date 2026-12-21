@@ -6,7 +6,9 @@ import { sendEmail } from "./mail/index.ts";
 import { withFooter } from "./merge.ts";
 import { getSettings } from "./settings.ts";
 import type { Lead, Sender, Thread } from "./types.ts";
-import { sendText, windowOpenUntil } from "./whatsapp.ts";
+import { sendDocument, sendText, windowOpenUntil } from "./whatsapp.ts";
+import { LINE_SHEET_NAME, lineSheetDownloadUrl, lineSheetFile } from "./linesheet.ts";
+import { markLineSheetSent } from "./agentcore.ts";
 import { sendDm } from "./instagram.ts";
 
 export interface ReplyInput {
@@ -17,6 +19,8 @@ export interface ReplyInput {
   actor: Actor;
   draftId?: string | null;
   approvedVia?: "app" | "chat" | null;
+  /** Send the line-sheet PDF with it: attached to the email, or as the document this text captions on WhatsApp. */
+  attachLineSheet?: boolean;
 }
 
 function reSubject(s: string | null | undefined): string {
@@ -76,7 +80,10 @@ export async function sendReply(input: ReplyInput): Promise<{ message_id: string
     );
     const subject = input.subject?.trim() || reSubject(thread?.subject ?? lastIn?.subject);
     const text = withFooter(body, sender.signature, null);
+    // The PDF is fetched before anything is sent: if Drive can't give it, nothing goes and the owner is told why.
+    const attachments = input.attachLineSheet ? [await lineSheetFile(settings)] : undefined;
     const sent = await sendEmail(sender, {
+      attachments,
       to: lead.email,
       subject,
       text,
@@ -101,7 +108,9 @@ export async function sendReply(input: ReplyInput): Promise<{ message_id: string
       throw new HttpError(409, "Outside WhatsApp's 24-hour window: they must message first, or send an approved template");
     }
     if (settings.whatsapp.send_mode !== "api") throw new HttpError(409, "The WhatsApp API is not connected; send it from WhatsApp and mark it sent");
-    row.external_id = await sendText(lead.phone_e164, body);
+    const pdf = input.attachLineSheet ? lineSheetDownloadUrl(settings) : null;
+    if (input.attachLineSheet && !pdf) throw new HttpError(409, "The line-sheet link in Settings isn't a Google Drive file link");
+    row.external_id = pdf ? await sendDocument(lead.phone_e164, pdf, LINE_SHEET_NAME, body) : await sendText(lead.phone_e164, body);
     row.to_address = lead.phone_e164;
   } else {
     if (!lead.instagram_igsid) throw new HttpError(409, "No Instagram conversation with this lead yet (they have to DM first)");
@@ -110,7 +119,14 @@ export async function sendReply(input: ReplyInput): Promise<{ message_id: string
     row.to_address = lead.instagram_handle;
   }
 
+  if (input.attachLineSheet && input.channel !== "instagram") row.attach_line_sheet = true;
   const msg = await must<{ id: string }>(db().from("messages").insert(row).select("id").single());
+  if (row.attach_line_sheet) await markLineSheetSent(lead.id);
+  if (!input.draftId) {
+    // Written by hand: the draft that was waiting for this conversation is no longer needed.
+    await db().from("drafts").update({ status: "skipped", error: "Answered by hand", updated_at: new Date().toISOString() })
+      .eq("lead_id", lead.id).eq("channel", input.channel).eq("status", "waiting");
+  }
   if (input.draftId) {
     await db().from("drafts").update({
       status: "sent", sent_message_id: msg.id, approved_via: input.approvedVia ?? "app", error: null, updated_at: new Date().toISOString(),
@@ -124,12 +140,14 @@ export interface DraftSendResult {
   message_id: string;
   /** WhatsApp without the API: the approved text waits in the WhatsApp queue to be sent by hand. */
   queued_for_hand?: boolean;
+  /** WhatsApp by hand: attach the line-sheet PDF in the chat and use the text as its caption. */
+  attach_line_sheet?: boolean;
   wa_link?: string;
 }
 
 export async function sendDraft(draftId: string, actor: Actor, approvedVia: "app" | "chat", edits?: { body?: string | null; subject?: string | null }): Promise<DraftSendResult> {
-  const draft = await maybe<{ id: string; lead_id: string; channel: "email" | "whatsapp" | "instagram"; subject: string | null; body: string; status: string }>(
-    db().from("drafts").select("id, lead_id, channel, subject, body, status").eq("id", draftId).maybeSingle(),
+  const draft = await maybe<{ id: string; lead_id: string; channel: "email" | "whatsapp" | "instagram"; subject: string | null; body: string; status: string; attach_line_sheet: boolean }>(
+    db().from("drafts").select("id, lead_id, channel, subject, body, status, attach_line_sheet").eq("id", draftId).maybeSingle(),
   );
   if (!draft) throw new HttpError(404, "Draft not found");
   if (!["waiting", "approved", "failed"].includes(draft.status)) throw new HttpError(409, `This draft is already ${draft.status}`);
@@ -153,6 +171,7 @@ export async function sendDraft(draftId: string, actor: Actor, approvedVia: "app
       if (prior?.sent_message_id) await db().from("messages").update({ status: "cancelled", error: "Replaced by an edited draft" }).eq("id", prior.sent_message_id).eq("status", "queued");
       const msg = await must<{ id: string }>(db().from("messages").insert({
         lead_id: lead.id, channel: "whatsapp", direction: "out", status: "queued", actor, body, kind: "reply",
+        attach_line_sheet: !!draft.attach_line_sheet,
         is_manual: true, to_address: lead.phone_e164, scheduled_for: new Date().toISOString(),
       }).select("id").single());
       await db().from("drafts").update({
@@ -160,12 +179,15 @@ export async function sendDraft(draftId: string, actor: Actor, approvedVia: "app
       }).eq("id", draft.id);
       await logEvent("draft_approved", actor, { channel: "whatsapp", draft_id: draft.id, message_id: msg.id, approved_via: approvedVia }, lead.id);
       const digits = lead.phone_e164.replace(/\D/g, "");
-      return { message_id: msg.id, queued_for_hand: true, wa_link: `https://wa.me/${digits}?text=${encodeURIComponent(body)}` };
+      return {
+        message_id: msg.id, queued_for_hand: true, attach_line_sheet: !!draft.attach_line_sheet,
+        wa_link: `https://wa.me/${digits}?text=${encodeURIComponent(body)}`,
+      };
     }
   }
 
   try {
-    return await sendReply({ leadId: draft.lead_id, channel: draft.channel, body, subject, actor, draftId: draft.id, approvedVia });
+    return await sendReply({ leadId: draft.lead_id, channel: draft.channel, body, subject, actor, draftId: draft.id, approvedVia, attachLineSheet: !!draft.attach_line_sheet });
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
     await db().from("drafts").update({ status: "failed", error: msg, updated_at: new Date().toISOString() }).eq("id", draft.id);

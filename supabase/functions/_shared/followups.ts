@@ -59,7 +59,7 @@ export async function repliesOverview(range: ReplyRange = "today"): Promise<Row>
       .in("lead_id", leadIds).eq("direction", "out").gte("created_at", from).in("kind", ["reply"]))
     : [];
   const drafts = leadIds.length
-    ? await must<Row[]>(db().from("drafts").select("id, lead_id, thread_id, channel, subject, body, created_by, status, kind, sent_message_id, created_at, error")
+    ? await must<Row[]>(db().from("drafts").select("id, lead_id, thread_id, channel, subject, body, created_by, status, kind, sent_message_id, created_at, error, attach_line_sheet")
       .in("lead_id", leadIds).in("status", ["waiting", "approved", "failed"]).order("created_at", { ascending: false }))
     : [];
 
@@ -97,7 +97,7 @@ export async function repliesOverview(range: ReplyRange = "today"): Promise<Row>
       state,
       answered_at: answered?.sent_at ?? null,
       draft: draft
-        ? { id: draft.id, channel: draft.channel, subject: draft.subject, body: draft.body, by: draft.created_by, kind: draft.kind, status: draft.status, error: draft.error, message_id: draft.sent_message_id }
+        ? { id: draft.id, channel: draft.channel, subject: draft.subject, body: draft.body, by: draft.created_by, kind: draft.kind, status: draft.status, error: draft.error, message_id: draft.sent_message_id, attach_line_sheet: draft.attach_line_sheet }
         : null,
     });
   }

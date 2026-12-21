@@ -59,7 +59,8 @@ export async function waitingThreads(limit = 100): Promise<WaitingThread[]> {
   );
   if (!threads.length) return [];
   const drafts = await must<{ thread_id: string }[]>(
-    db().from("drafts").select("thread_id").in("thread_id", threads.map((t) => t.id)).in("status", ["waiting", "approved"]),
+    // The app's standard line-sheet answer doesn't count: the backup AI still writes a proper reply.
+    db().from("drafts").select("thread_id").in("thread_id", threads.map((t) => t.id)).in("status", ["waiting", "approved"]).neq("created_by", "auto"),
   );
   const drafted = new Set(drafts.map((d) => d.thread_id));
   return threads.filter((t) => !drafted.has(t.id)).map(({ leads: _leads, ...t }) => t);

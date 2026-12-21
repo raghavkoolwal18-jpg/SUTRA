@@ -10,6 +10,8 @@ import { lintStep } from "./merge.ts";
 import { notify } from "./notify.ts";
 import { operatorView } from "./operator.ts";
 import { sendDraft } from "./send.ts";
+import { draftAnswer, tellOwnerAboutReply } from "./replydraft.ts";
+import { HAS_LINE_SHEET } from "./linesheet.ts";
 import { getSettings, setSetting } from "./settings.ts";
 import { tierLimit, windowOpenUntil } from "./whatsapp.ts";
 
@@ -210,7 +212,7 @@ export async function queueItems(channel: "instagram" | "whatsapp", max = 200): 
     return { paused_until: pausedUntil ?? (settings.kill_switch ? "kill switch" : "channel paused"), ...head, items: [] };
   }
   let q = db().from("messages")
-    .select("id, lead_id, body, step_no, kind, campaign_id, scheduled_for, is_manual, wa_template, leads!inner(store_name, contact_name, city, country, region, instagram_handle, phone_e164, do_not_contact)")
+    .select("id, lead_id, body, step_no, kind, attach_line_sheet, campaign_id, scheduled_for, is_manual, wa_template, leads!inner(store_name, contact_name, city, country, region, instagram_handle, phone_e164, do_not_contact)")
     .eq("channel", channel).eq("direction", "out").eq("status", "queued").lt("scheduled_for", istEndOfToday())
     .eq("leads.do_not_contact", false).order("scheduled_for").limit(1000);
   if (wa) q = q.eq("is_manual", true);
@@ -239,12 +241,20 @@ export async function queueItems(channel: "instagram" | "whatsapp", max = 200): 
       message: r.body,
       step_no: r.step_no,
       kind: r.kind ?? "new",
+      // Ask the owner to attach the line-sheet PDF in the chat; this text is its caption.
+      attach_line_sheet: !!r.attach_line_sheet,
       ...(channel === "instagram"
         ? { instagram_handle: lead.instagram_handle, profile_url: `https://www.instagram.com/${lead.instagram_handle}/` }
         : { phone: lead.phone_e164, wa_link: `https://wa.me/${digits}?text=${encodeURIComponent(String(r.body ?? ""))}` }),
     };
   });
   return { paused_until: null, ...head, items };
+}
+
+/** The store has the line sheet now (its stage moves on unless it is already further along). */
+export async function markLineSheetSent(leadId: string): Promise<void> {
+  await db().from("leads").update({ stage: "line_sheet_sent" }).eq("id", leadId)
+    .not("stage", "in", `(${HAS_LINE_SHEET.join(",")},not_interested)`);
 }
 
 /** Log a DM or WhatsApp message that was sent by hand; it advances the sequence. */
@@ -275,6 +285,8 @@ export async function logTouch(p: { lead_id?: string; message_id?: string; chann
     // An approved draft waiting to be sent by hand is now sent.
     await db().from("drafts").update({ status: "sent", error: null, updated_at: new Date().toISOString() })
       .eq("sent_message_id", row.id as string).eq("status", "approved");
+    const withSheet = await maybe<{ attach_line_sheet: boolean }>(db().from("messages").select("attach_line_sheet").eq("id", row.id as string).maybeSingle());
+    if (withSheet?.attach_line_sheet) await markLineSheetSent(leadId);
     await logEvent("touch_logged", actor, { channel, message_id: row.id, step_no: row.step_no }, leadId);
     return row;
   }
@@ -283,6 +295,9 @@ export async function logTouch(p: { lead_id?: string; message_id?: string; chann
     lead_id: leadId, channel, direction: "out", status: "sent", sent_at: sentAt, actor, body: p.body.trim(),
     is_manual: true, external_id: p.external_id ?? null,
   }).select("id, lead_id, status").single());
+  // An answer sent by hand settles the draft that was waiting for this conversation.
+  await db().from("drafts").update({ status: "skipped", error: "Answered by hand", updated_at: new Date().toISOString() })
+    .eq("lead_id", leadId).eq("channel", channel).eq("status", "waiting");
   await logEvent("touch_logged", actor, { channel, message_id: row.id }, leadId);
   return row;
 }
@@ -310,7 +325,16 @@ export async function logReply(p: { lead_id: string; channel: string; body: stri
     lead_id: leadId, channel, direction: "in", status: "received", received_at: at.toISOString(), actor, body, is_manual: true,
   }).select("id, lead_id, status, thread_id").single());
   await logEvent("reply_logged", actor, { channel, message_id: row.id }, leadId);
-  return row;
+  // Draft the answer (with the line sheet) and tell the owner on his phone, as for an email reply.
+  const info = await maybe<{ store_name: string; country: string | null }>(db().from("leads").select("store_name, country").eq("id", leadId).maybeSingle());
+  let drafted: { id: string; attach: boolean } | null = null;
+  try {
+    drafted = await draftAnswer({ leadId, channel, threadId: (row.thread_id as string | null) ?? null, classification: null, receivedAt: at.toISOString() });
+  } catch (e) {
+    console.error("auto draft failed", e instanceof Error ? e.message : e);
+  }
+  await tellOwnerAboutReply({ storeName: info?.store_name ?? "a store", country: info?.country, channel, body, classification: null, threadId: (row.thread_id as string | null) ?? null, drafted });
+  return { ...row, draft_id: drafted?.id ?? null, line_sheet: drafted?.attach ?? false };
 }
 
 export async function skipQueued(messageId: string, actor: Actor): Promise<Row> {
@@ -325,7 +349,7 @@ export async function skipQueued(messageId: string, actor: Actor): Promise<Row> 
 // Drafts
 // ---------------------------------------------------------------------------
 
-export async function createDraft(p: { thread_id?: string; lead_id?: string; channel?: string; body: string; subject?: string }, actor: Actor): Promise<Row> {
+export async function createDraft(p: { thread_id?: string; lead_id?: string; channel?: string; body: string; subject?: string; attach_line_sheet?: boolean }, actor: Actor): Promise<Row> {
   if (!p.body?.trim()) throw new HttpError(400, "body is required");
   let leadId = p.lead_id ? uuid(p.lead_id, "lead_id") : null;
   let channel = p.channel ? asChannel(p.channel) : null;
@@ -342,11 +366,20 @@ export async function createDraft(p: { thread_id?: string; lead_id?: string; cha
     const t = await maybe<{ id: string }>(db().from("threads").select("id").eq("lead_id", leadId).eq("channel", channel).maybeSingle());
     threadId = t?.id ?? null;
   }
-  // One waiting draft per thread: a new one replaces the old.
-  if (threadId) await db().from("drafts").update({ status: "skipped", updated_at: new Date().toISOString() }).eq("thread_id", threadId).eq("status", "waiting");
+  // One waiting draft per thread: a new one replaces the old, and keeps its line sheet unless told otherwise.
+  let attach = p.attach_line_sheet;
+  if (threadId) {
+    if (attach === undefined) {
+      const prev = await maybe<{ attach_line_sheet: boolean }>(db().from("drafts").select("attach_line_sheet").eq("thread_id", threadId)
+        .eq("status", "waiting").order("created_at", { ascending: false }).limit(1).maybeSingle());
+      attach = !!prev?.attach_line_sheet;
+    }
+    await db().from("drafts").update({ status: "skipped", updated_at: new Date().toISOString() }).eq("thread_id", threadId).eq("status", "waiting");
+  }
+  if (channel === "instagram") attach = false;
   const draft = await must<Row>(db().from("drafts").insert({
     thread_id: threadId, lead_id: leadId, channel, subject: p.subject?.trim() || null, body: p.body.trim(),
-    created_by: actor === "owner" ? "owner" : "agent",
+    created_by: actor === "owner" ? "owner" : "agent", attach_line_sheet: !!attach,
   }).select("*").single());
   const lead = await maybe<{ store_name: string }>(db().from("leads").select("store_name").eq("id", leadId).maybeSingle());
   await logEvent("draft_created", actor, { draft_id: draft.id, channel }, leadId);

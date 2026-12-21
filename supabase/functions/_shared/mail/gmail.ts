@@ -32,10 +32,30 @@ export async function gmailSend(token: string, from: { email: string; name: stri
     messageId,
     inReplyTo: req.inReplyTo ?? null,
     listUnsubscribe: req.listUnsubscribe ?? null,
+    attachments: req.attachments,
   });
-  const payload: Record<string, unknown> = { raw: mimeToRaw(mime) };
-  if (req.threadKey) payload.threadId = req.threadKey;
-  const sent = await call(token, "/messages/send", { method: "POST", body: JSON.stringify(payload) });
+  let sent: { id: string; threadId?: string };
+  if (req.attachments?.length) {
+    // With a file: the upload endpoint (messages up to 35 MB), the thread named in the metadata part.
+    const boundary = `sutra-up-${crypto.randomUUID().replace(/-/g, "")}`;
+    const meta = JSON.stringify(req.threadKey ? { threadId: req.threadKey } : {});
+    const body = `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${meta}\r\n` +
+      `--${boundary}\r\nContent-Type: message/rfc822\r\n\r\n${mime}\r\n--${boundary}--`;
+    const res = await fetch("https://gmail.googleapis.com/upload/gmail/v1/users/me/messages/send?uploadType=multipart", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": `multipart/related; boundary=${boundary}` },
+      body,
+    });
+    const text = await res.text();
+    const out = text ? JSON.parse(text) : {};
+    if (res.status === 401) throw new MailAuthError(out.error?.message ?? "Gmail rejected the token");
+    if (!res.ok) throw new MailSendError(out.error?.message ?? `Gmail error ${res.status}`, res.status === 400, null);
+    sent = out;
+  } else {
+    const payload: Record<string, unknown> = { raw: mimeToRaw(mime) };
+    if (req.threadKey) payload.threadId = req.threadKey;
+    sent = await call(token, "/messages/send", { method: "POST", body: JSON.stringify(payload) });
+  }
   // Read back the Message-ID Gmail actually used, for threading later replies.
   let rfc = messageId;
   try {
