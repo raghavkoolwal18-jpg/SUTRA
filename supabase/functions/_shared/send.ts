@@ -63,6 +63,7 @@ export async function sendReply(input: ReplyInput): Promise<{ message_id: string
     status: "sent",
     actor: input.actor,
     body,
+    kind: "reply",
     sent_at: new Date().toISOString(),
   };
 
@@ -119,7 +120,14 @@ export async function sendReply(input: ReplyInput): Promise<{ message_id: string
   return { message_id: msg.id };
 }
 
-export async function sendDraft(draftId: string, actor: Actor, approvedVia: "app" | "chat", edits?: { body?: string | null; subject?: string | null }): Promise<{ message_id: string }> {
+export interface DraftSendResult {
+  message_id: string;
+  /** WhatsApp without the API: the approved text waits in the WhatsApp queue to be sent by hand. */
+  queued_for_hand?: boolean;
+  wa_link?: string;
+}
+
+export async function sendDraft(draftId: string, actor: Actor, approvedVia: "app" | "chat", edits?: { body?: string | null; subject?: string | null }): Promise<DraftSendResult> {
   const draft = await maybe<{ id: string; lead_id: string; channel: "email" | "whatsapp" | "instagram"; subject: string | null; body: string; status: string }>(
     db().from("drafts").select("id, lead_id, channel, subject, body, status").eq("id", draftId).maybeSingle(),
   );
@@ -130,6 +138,32 @@ export async function sendDraft(draftId: string, actor: Actor, approvedVia: "app
   if (edits?.body || edits?.subject) {
     await db().from("drafts").update({ body, subject, updated_at: new Date().toISOString() }).eq("id", draft.id);
   }
+
+  // WhatsApp in manual mode: approving puts the exact text in the WhatsApp queue (first in line, outside
+  // the daily caps). Duet or the owner sends it from WhatsApp and marks it sent; the draft then shows as sent.
+  if (draft.channel === "whatsapp") {
+    const settings = await getSettings();
+    if (settings.whatsapp.send_mode !== "api") {
+      if (settings.kill_switch) throw new HttpError(409, "The kill switch is on. Turn it off to send anything.");
+      const lead = await maybe<Lead>(db().from("leads").select("*").eq("id", draft.lead_id).maybeSingle());
+      if (!lead) throw new HttpError(404, "Lead not found");
+      if (lead.do_not_contact) throw new HttpError(409, "This lead is on the do-not-contact list");
+      if (!lead.phone_e164) throw new HttpError(409, "This lead has no phone number");
+      const prior = await maybe<{ sent_message_id: string | null }>(db().from("drafts").select("sent_message_id").eq("id", draft.id).maybeSingle());
+      if (prior?.sent_message_id) await db().from("messages").update({ status: "cancelled", error: "Replaced by an edited draft" }).eq("id", prior.sent_message_id).eq("status", "queued");
+      const msg = await must<{ id: string }>(db().from("messages").insert({
+        lead_id: lead.id, channel: "whatsapp", direction: "out", status: "queued", actor, body, kind: "reply",
+        is_manual: true, to_address: lead.phone_e164, scheduled_for: new Date().toISOString(),
+      }).select("id").single());
+      await db().from("drafts").update({
+        status: "approved", approved_via: approvedVia, sent_message_id: msg.id, error: null, updated_at: new Date().toISOString(),
+      }).eq("id", draft.id);
+      await logEvent("draft_approved", actor, { channel: "whatsapp", draft_id: draft.id, message_id: msg.id, approved_via: approvedVia }, lead.id);
+      const digits = lead.phone_e164.replace(/\D/g, "");
+      return { message_id: msg.id, queued_for_hand: true, wa_link: `https://wa.me/${digits}?text=${encodeURIComponent(body)}` };
+    }
+  }
+
   try {
     return await sendReply({ leadId: draft.lead_id, channel: draft.channel, body, subject, actor, draftId: draft.id, approvedVia });
   } catch (e) {

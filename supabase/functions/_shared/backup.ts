@@ -184,6 +184,7 @@ async function handleThread(t: WaitingThread, settings: Settings): Promise<{ sor
   // One free AI call does both jobs.
   const assist = needSort || needDraft ? await replyAssist(lead, lines, t.channel) : null;
   let sorted = false;
+  if (last && assist?.summary?.trim()) await db().from("messages").update({ summary: assist.summary.trim().slice(0, 300) }).eq("id", last.id);
   if (last && !classification) {
     classification = (needSort ? assist?.classification : null) ?? keywordClassify(last.body ?? "");
     if (classification) {

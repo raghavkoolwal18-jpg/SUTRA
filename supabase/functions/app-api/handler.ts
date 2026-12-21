@@ -12,6 +12,7 @@ import { logEvent } from "../_shared/events.ts";
 import { HttpError, json, readJson } from "../_shared/http.ts";
 import { importLeads, importStores } from "../_shared/importer.ts";
 import { history, writeAiDraft } from "../_shared/inbound.ts";
+import { createNudges, followupsOverview, repliesOverview, type ReplyRange } from "../_shared/followups.ts";
 import { sendEmail } from "../_shared/mail/index.ts";
 import { oauthRedirectUri, oauthStartUrl } from "../_shared/mail/oauth.ts";
 import { buildContext, lintStep, render, withFooter } from "../_shared/merge.ts";
@@ -293,6 +294,27 @@ async function generateDraft({ p }: Ctx) {
   return row;
 }
 
+/** The owner's follow-up limits: a mailbox's daily follow-up allowance, WhatsApp's, and the nudge timing. */
+async function setFollowupLimits({ p }: Ctx) {
+  const out: Row = {};
+  if (p.sender_id !== undefined) {
+    const v = p.followup_cap === null || p.followup_cap === "" ? null : Math.round(Number(p.followup_cap));
+    if (v !== null && !(v >= 0 && v <= 200)) throw new HttpError(400, "Follow-ups per day must be between 0 and 200");
+    await must(db().from("senders").update({ followup_cap: v }).eq("id", id(p.sender_id, "sender_id")));
+    out.followup_cap = v;
+  }
+  const nums: [string, number, number][] = [["wa_followup_cap", 0, 200], ["nudge_after_days", 1, 30], ["nudge_max", 0, 5]];
+  for (const [key, min, max] of nums) {
+    if (p[key] === undefined) continue;
+    const v = Math.round(Number(p[key]));
+    if (!(v >= min && v <= max)) throw new HttpError(400, `${key} must be between ${min} and ${max}`);
+    await setSetting(key as never, v as never);
+    out[key] = v;
+  }
+  await logEvent("followup_limits_changed", "owner", out);
+  return out;
+}
+
 // ---------------------------------------------------------------------------
 // Router
 // ---------------------------------------------------------------------------
@@ -342,6 +364,10 @@ const ACTIONS: Record<string, (c: Ctx) => Promise<unknown>> = {
   log_touch: async ({ p }) => await core.logTouch({ message_id: opt(p.message_id), lead_id: opt(p.lead_id), channel: String(p.channel ?? ""), body: opt(p.body) }, "owner"),
   skip_queue_item: async ({ p }) => await core.skipQueued(id(p.message_id, "message_id"), "owner"),
   capacity: async () => await core.capacity(),
+  replies_overview: async ({ p }) => await repliesOverview((["today", "yesterday", "week"].includes(String(p.range)) ? p.range : "today") as ReplyRange),
+  followups_overview: async () => await followupsOverview(),
+  set_followup_limits: setFollowupLimits,
+  check_nudges: async () => await createNudges(),
   stats: async ({ p }) => await core.stats({ group_by: opt(p.group_by), range: opt(p.range) }),
 
   pause: async ({ p }) => await core.pause(p as never, "owner"),

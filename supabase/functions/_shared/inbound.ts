@@ -52,6 +52,11 @@ type DraftThread = { id: string | null; channel: "email" | "whatsapp" | "instagr
 /** Sorts the latest reply and drafts an answer with the free backup AI (one call). Throws AiError. */
 export async function writeAiDraft(thread: DraftThread, lead: Lead, lines: ThreadLine[]): Promise<{ assist: Assist; row: Record<string, unknown> | null }> {
   const assist = await replyAssist(lead, lines, thread.channel);
+  if (thread.id && assist.summary?.trim()) {
+    const last = await maybe<{ id: string }>(db().from("messages").select("id").eq("thread_id", thread.id).eq("direction", "in")
+      .order("received_at", { ascending: false }).limit(1).maybeSingle());
+    if (last) await db().from("messages").update({ summary: assist.summary.trim().slice(0, 300) }).eq("id", last.id);
+  }
   return { assist, row: await saveAiDraft(thread, lead, assist) };
 }
 
@@ -121,6 +126,8 @@ export async function recordInbound(input: InboundInput): Promise<{ message_id: 
   // No AI on this reply: sort the clear cases by keywords (Duet sorts its own).
   if (!classification && operator !== "duet") classification = keywordClassify(input.body);
   if (classification !== initial) await db().from("messages").update({ classification }).eq("id", data.id);
+  // What the store wants, in one line, for the Replies page and the daily summary.
+  if (assist?.summary?.trim()) await db().from("messages").update({ summary: assist.summary.trim().slice(0, 300) }).eq("id", data.id);
 
   if (classification === "auto_reply") return { message_id: data.id, classification };
 

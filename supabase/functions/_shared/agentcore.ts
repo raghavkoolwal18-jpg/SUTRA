@@ -110,10 +110,12 @@ export async function getThread(threadId: string): Promise<Row> {
   };
 }
 
-export async function classifyMessage(messageId: string, classification: string, actor: Actor): Promise<Row> {
+export async function classifyMessage(messageId: string, classification: string, actor: Actor, summary?: string): Promise<Row> {
   if (!(CLASSES as readonly string[]).includes(classification)) throw new HttpError(400, `classification must be one of ${CLASSES.join(", ")}`);
+  const patch: Row = { classification };
+  if (summary?.trim()) patch.summary = summary.trim().slice(0, 300);
   const row = await maybe<Row>(
-    db().from("messages").update({ classification }).eq("id", uuid(messageId, "message_id")).eq("direction", "in").select("id, lead_id, classification").maybeSingle(),
+    db().from("messages").update(patch).eq("id", uuid(messageId, "message_id")).eq("direction", "in").select("id, lead_id, classification").maybeSingle(),
   );
   if (!row) throw new HttpError(404, "Inbound message not found");
   await logEvent("message_classified", actor, { message_id: messageId, classification }, row.lead_id as string);
@@ -179,24 +181,53 @@ export async function bulkLeads(rows: unknown, actor: Actor, source: string | nu
 // Queues (manual DMs and WhatsApp) and logging touches
 // ---------------------------------------------------------------------------
 
-export async function queueItems(channel: "instagram" | "whatsapp", max = 200): Promise<{ paused_until: string | null; cap: number; sent_today: number; items: Row[] }> {
+export interface QueueResult {
+  paused_until: string | null;
+  /** New (first) messages: today's cap and how many went. */
+  cap: number;
+  sent_today: number;
+  /** WhatsApp follow-ups have their own allowance; answers to stores that wrote to us have none. */
+  followup_cap?: number;
+  followup_sent_today?: number;
+  replies_sent_today?: number;
+  items: Row[];
+}
+
+export async function queueItems(channel: "instagram" | "whatsapp", max = 200): Promise<QueueResult> {
   const settings = await getSettings();
-  const sentToday = await must<number>(db().rpc("sent_today", { p_channel: channel }));
-  const cap = channel === "instagram" ? settings.dm_daily_cap : Math.min(settings.wa_daily_cap, tierLimit(settings.whatsapp.messaging_limit));
+  const byKind = await must<{ new: number; followup: number; reply: number; total: number }>(db().rpc("sent_today_by_kind", { p_channel: channel }));
+  const wa = channel === "whatsapp";
+  const cap = wa ? Math.min(settings.wa_daily_cap, tierLimit(settings.whatsapp.messaging_limit)) : settings.dm_daily_cap;
+  const fuCap = wa ? settings.wa_followup_cap : 0;
+  const sentNew = wa ? byKind.new : byKind.total;
+  const head = wa
+    ? { cap, sent_today: sentNew, followup_cap: fuCap, followup_sent_today: byKind.followup, replies_sent_today: byKind.reply }
+    : { cap, sent_today: sentNew };
   const pausedUntil = channel === "instagram" && settings.dm_paused_until && new Date(String(settings.dm_paused_until)).getTime() > Date.now()
     ? String(settings.dm_paused_until)
     : null;
   if (pausedUntil || settings.kill_switch || settings.channel_paused[channel]) {
-    return { paused_until: pausedUntil ?? (settings.kill_switch ? "kill switch" : "channel paused"), cap, sent_today: sentToday, items: [] };
+    return { paused_until: pausedUntil ?? (settings.kill_switch ? "kill switch" : "channel paused"), ...head, items: [] };
   }
-  const remaining = Math.max(0, cap - sentToday);
   let q = db().from("messages")
-    .select("id, lead_id, body, step_no, campaign_id, scheduled_for, is_manual, wa_template, leads!inner(store_name, contact_name, city, country, region, instagram_handle, phone_e164, do_not_contact)")
+    .select("id, lead_id, body, step_no, kind, campaign_id, scheduled_for, is_manual, wa_template, leads!inner(store_name, contact_name, city, country, region, instagram_handle, phone_e164, do_not_contact)")
     .eq("channel", channel).eq("direction", "out").eq("status", "queued").lt("scheduled_for", istEndOfToday())
-    .eq("leads.do_not_contact", false).order("scheduled_for").limit(Math.min(remaining, max));
-  if (channel === "whatsapp") q = q.eq("is_manual", true);
-  const rows = remaining > 0 ? await must<Row[]>(q) : [];
-  const items = rows.map((r) => {
+    .eq("leads.do_not_contact", false).order("scheduled_for").limit(1000);
+  if (wa) q = q.eq("is_manual", true);
+  const rows = await must<Row[]>(q);
+  // Answers to stores first (no limit), then follow-ups (their allowance), then new intros (the daily cap).
+  const rank = (r: Row) => (r.kind === "reply" ? 0 : r.kind === "followup" ? 1 : 2);
+  rows.sort((a, b) => rank(a) - rank(b));
+  let newLeft = Math.max(0, cap - sentNew);
+  let fuLeft = wa ? Math.max(0, fuCap - byKind.followup) : 0;
+  const picked: Row[] = [];
+  for (const r of rows) {
+    if (picked.length >= max) break;
+    if (r.kind === "reply") picked.push(r);
+    else if (wa && r.kind === "followup" && fuLeft > 0) { picked.push(r); fuLeft--; }
+    else if ((r.kind !== "followup" || !wa) && newLeft > 0) { picked.push(r); newLeft--; }
+  }
+  const items = picked.map((r) => {
     const lead = r.leads as Row;
     const digits = String(lead.phone_e164 ?? "").replace(/\D/g, "");
     return {
@@ -207,12 +238,13 @@ export async function queueItems(channel: "instagram" | "whatsapp", max = 200): 
       country: lead.country,
       message: r.body,
       step_no: r.step_no,
+      kind: r.kind ?? "new",
       ...(channel === "instagram"
         ? { instagram_handle: lead.instagram_handle, profile_url: `https://www.instagram.com/${lead.instagram_handle}/` }
         : { phone: lead.phone_e164, wa_link: `https://wa.me/${digits}?text=${encodeURIComponent(String(r.body ?? ""))}` }),
     };
   });
-  return { paused_until: null, cap, sent_today: sentToday, items };
+  return { paused_until: null, ...head, items };
 }
 
 /** Log a DM or WhatsApp message that was sent by hand; it advances the sequence. */
@@ -225,8 +257,10 @@ export async function logTouch(p: { lead_id?: string; message_id?: string; chann
     queued = await maybe<Row>(db().from("messages").select("id, lead_id, status").eq("id", uuid(p.message_id, "message_id")).eq("channel", channel).maybeSingle());
     if (!queued) throw new HttpError(404, "Queued message not found");
   } else if (p.lead_id) {
-    queued = await maybe<Row>(db().from("messages").select("id, lead_id, status").eq("lead_id", uuid(p.lead_id, "lead_id")).eq("channel", channel)
-      .eq("direction", "out").eq("status", "queued").order("scheduled_for").limit(1).maybeSingle());
+    // An answer waiting to go (an approved draft) comes before a sequence step.
+    const waiting = await must<Row[]>(db().from("messages").select("id, lead_id, status, kind").eq("lead_id", uuid(p.lead_id, "lead_id")).eq("channel", channel)
+      .eq("direction", "out").eq("status", "queued").order("scheduled_for").limit(10));
+    queued = waiting.find((m) => m.kind === "reply") ?? waiting[0] ?? null;
   } else throw new HttpError(400, "Give lead_id or message_id");
   const leadId = (queued?.lead_id as string) ?? p.lead_id!;
   const lead = await maybe<{ do_not_contact: boolean }>(db().from("leads").select("do_not_contact").eq("id", leadId).maybeSingle());
@@ -238,6 +272,9 @@ export async function logTouch(p: { lead_id?: string; message_id?: string; chann
     if (p.body?.trim()) patch.body = p.body.trim();
     if (p.external_id) patch.external_id = p.external_id;
     const row = await must<Row>(db().from("messages").update(patch).eq("id", queued.id as string).eq("status", "queued").select("id, lead_id, status, step_no").single());
+    // An approved draft waiting to be sent by hand is now sent.
+    await db().from("drafts").update({ status: "sent", error: null, updated_at: new Date().toISOString() })
+      .eq("sent_message_id", row.id as string).eq("status", "approved");
     await logEvent("touch_logged", actor, { channel, message_id: row.id, step_no: row.step_no }, leadId);
     return row;
   }
@@ -325,12 +362,16 @@ export async function agentSendDraft(draftId: string, approvedVia: string): Prom
     throw new HttpError(403, "The owner approves every send in the app (Settings → Agent & Duet). Ask him to tap Approve & send.");
   }
   if (approvedVia !== "chat") throw new HttpError(400, "approved_via must be 'chat': send only after the owner approved this draft");
-  return await sendDraft(uuid(draftId, "draft_id"), "agent", "chat");
+  return { ...(await sendDraft(uuid(draftId, "draft_id"), "agent", "chat")) };
 }
 
 export async function skipDraft(draftId: string, actor: Actor): Promise<Row> {
   const row = await maybe<Row>(db().from("drafts").update({ status: "skipped", updated_at: new Date().toISOString() })
-    .eq("id", uuid(draftId, "draft_id")).in("status", ["waiting", "approved", "failed"]).select("id, lead_id").maybeSingle());
+    .eq("id", uuid(draftId, "draft_id")).in("status", ["waiting", "approved", "failed"]).select("id, lead_id, sent_message_id").maybeSingle());
+  // An approved WhatsApp answer still waiting in the queue is taken out of it.
+  if (row?.sent_message_id) {
+    await db().from("messages").update({ status: "cancelled", error: "Draft skipped" }).eq("id", row.sent_message_id as string).eq("status", "queued");
+  }
   if (!row) throw new HttpError(404, "Draft not found or already handled");
   await logEvent("draft_skipped", actor, { draft_id: draftId }, row.lead_id as string);
   return row;
@@ -466,18 +507,19 @@ export async function resume(p: { scope: string; id?: string; channel?: string }
 export async function capacity(): Promise<Row> {
   const settings = await getSettings();
   const ctx = await must<Row>(db().rpc("email_dispatch_context"));
-  const senders = await must<Row[]>(db().from("sender_stats").select("id, email, domain, paused, domain_paused, cold_enabled, warmup_status, warmup_day, today_cap, sent_today, bounces_last100, sends_last100, token_status"));
+  const senders = await must<Row[]>(db().from("sender_stats").select("id, email, domain, paused, pause_reason, domain_paused, cold_enabled, warmup_status, warmup_day, today_cap, sent_today, new_sent_today, followup_cap_today, followup_sent_today, bounces_last100, sends_last100, token_status"));
   const domains = await must<Row[]>(db().from("domains").select("id, domain, is_primary, daily_cap, paused, pause_reason, spf_ok, dkim_ok, dmarc_ok, mx_ok"));
   const byDomain = domains.map((d) => ({
     ...d,
     sent_today: senders.filter((s) => s.domain === d.domain).reduce((n, s) => n + Number(s.sent_today ?? 0), 0),
   }));
-  const wa = await must<number>(db().rpc("sent_today", { p_channel: "whatsapp" }));
+  const wa = await must<{ new: number; followup: number; reply: number; total: number }>(db().rpc("sent_today_by_kind", { p_channel: "whatsapp" }));
   const ig = await must<number>(db().rpc("sent_today", { p_channel: "instagram" }));
   return {
     email: { ...ctx, mailboxes: senders, domains: byDomain },
     whatsapp: {
-      sent_today: wa, cap: Math.min(settings.wa_daily_cap, tierLimit(settings.whatsapp.messaging_limit)),
+      sent_today: wa.total, new_sent_today: wa.new, cap: Math.min(settings.wa_daily_cap, tierLimit(settings.whatsapp.messaging_limit)),
+      followup_sent_today: wa.followup, followup_cap: settings.wa_followup_cap, replies_sent_today: wa.reply,
       tier: settings.whatsapp.messaging_limit, quality: settings.whatsapp.quality_rating, mode: settings.whatsapp.send_mode,
     },
     instagram: { sent_today: ig, cap: settings.dm_daily_cap, paused_until: settings.dm_paused_until ?? null },

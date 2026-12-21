@@ -16,6 +16,10 @@ interface EligibleSender {
   display_name: string | null;
   min_gap_minutes: number;
   max_gap_minutes: number;
+  today_cap: number;
+  new_sent_today: number;
+  followup_sent_today: number;
+  followup_cap_today: number;
 }
 
 interface DispatchContext {
@@ -51,6 +55,9 @@ export async function dispatchEmail(budgetMs = 100_000): Promise<{ sent: number;
       p_allow_india: ctx.allow_india,
       p_allow_international: ctx.allow_international,
       p_allow_catch_all: ctx.allow_catch_all,
+      // New emails stay inside the warm-up cap; follow-ups have their own daily allowance.
+      p_allow_new: sender.new_sent_today < sender.today_cap,
+      p_allow_followup: sender.followup_sent_today < sender.followup_cap_today,
     }));
     const msg = claimed[0];
     if (!msg) {

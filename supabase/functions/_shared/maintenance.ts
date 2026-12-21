@@ -6,6 +6,7 @@ import { getSettings, setSetting, type Settings } from "./settings.ts";
 import { suspiciousStoresAlert } from "./summary.ts";
 import { refreshPhoneStatus } from "./whatsapp.ts";
 import { MOCK_PROVIDERS } from "./env.ts";
+import { createNudges } from "./followups.ts";
 
 /** Today's date and weekday in India, which is where the sending day is measured. */
 function istDay(now = new Date()): { date: string; weekday: string } {
@@ -134,6 +135,12 @@ export async function maintenance(): Promise<Record<string, unknown>> {
   out.cap_ramp = await rampCaps(settings);
   out.warmup_gap_restore = await restoreWarmupGaps(settings);
   out.suspicious_alert = await suspiciousStoresAlert();
+  // Stores that replied, got our answer and went quiet: a nudge is drafted for the owner's OK.
+  try {
+    out.nudges = await createNudges();
+  } catch (e) {
+    out.nudges_error = e instanceof Error ? e.message : String(e);
+  }
   await logEvent("maintenance", "system", out);
   return out;
 }

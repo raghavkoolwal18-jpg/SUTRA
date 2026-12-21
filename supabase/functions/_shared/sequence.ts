@@ -113,7 +113,7 @@ export async function scheduleDueSteps(limit = 200): Promise<{ queued: number; s
     }
     if (aiReady && /\{custom_line\}/i.test(step.body_template ?? "") && !lead.custom_line?.trim() && lead.fit_reason?.trim()) {
       if (lineBudget <= 0) {
-        await db().from("enrollments").update({ next_due_at: new Date(Date.now() + 5 * 60_000).toISOString() }).eq("id", d.enrollment_id);
+        await db().rpc("delay_enrollment_step", { p_enrollment_id: d.enrollment_id, p_step_no: d.step_no, p_minutes: 5 });
         skipped++;
         continue;
       }
@@ -143,6 +143,8 @@ export async function scheduleDueSteps(limit = 200): Promise<{ queued: number; s
       status: "queued",
       scheduled_for: new Date().toISOString(),
       actor: "system",
+      // A store's first message on a channel is new; any later one is a follow-up (counted apart).
+      kind: (had.get(`${lead.id}:${channel}`) ?? 0) >= 1 ? "followup" : "new",
     };
 
     if (channel === "email") {
@@ -185,9 +187,12 @@ export async function scheduleDueSteps(limit = 200): Promise<{ queued: number; s
     if (error) {
       console.error("queue step failed", d.enrollment_id, error.message);
       // Give it back to the scheduler in 15 minutes.
-      await db().from("enrollments").update({ next_due_at: new Date(Date.now() + 15 * 60_000).toISOString() }).eq("id", d.enrollment_id);
+      await db().rpc("delay_enrollment_step", { p_enrollment_id: d.enrollment_id, p_step_no: d.step_no, p_minutes: 15 });
       skipped++;
-    } else queued++;
+    } else {
+      queued++;
+      had.set(`${lead.id}:${channel}`, (had.get(`${lead.id}:${channel}`) ?? 0) + 1);
+    }
   }
   return { queued, skipped };
 }

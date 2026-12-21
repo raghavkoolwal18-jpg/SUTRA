@@ -7,6 +7,12 @@ export interface Settings {
   channel_paused: { email: boolean; whatsapp: boolean; instagram: boolean };
   global_email_cap: number;
   wa_daily_cap: number;
+  /** WhatsApp follow-ups a day, on top of wa_daily_cap new messages. */
+  wa_followup_cap: number;
+  /** A store that replied, got our answer and went quiet gets a nudge drafted after this many days... */
+  nudge_after_days: number;
+  /** ...at most this many times. */
+  nudge_max: number;
   dm_daily_cap: number;
   daily_touch_target: number;
   region_split: { india: number; international: number };
@@ -78,6 +84,9 @@ export const DEFAULT_SETTINGS: Settings = {
   channel_paused: { email: false, whatsapp: false, instagram: false },
   global_email_cap: 450,
   wa_daily_cap: 30,
+  wa_followup_cap: 15,
+  nudge_after_days: 3,
+  nudge_max: 2,
   dm_daily_cap: 35,
   daily_touch_target: 500,
   region_split: { india: 65, international: 35 },

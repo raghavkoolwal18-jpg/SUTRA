@@ -2,6 +2,7 @@
 import * as core from "../_shared/agentcore.ts";
 import { CLASSES } from "../_shared/ai.ts";
 import { HttpError } from "../_shared/http.ts";
+import { followupsOverview, repliesOverview, type ReplyRange } from "../_shared/followups.ts";
 
 type Args = Record<string, unknown>;
 type Schema = Record<string, unknown>;
@@ -102,6 +103,18 @@ export const TOOLS: Tool[] = [
     inputSchema: obj({}), run: () => core.summary(),
   },
   {
+    name: "replies_today", title: "Who replied (with answers to approve)", annotations: READ,
+    description: "Every store that replied (email + WhatsApp + Instagram) today, yesterday or this week: what each wrote, what they want (one line), whether it's answered, and the answer drafted for it (draft id, text). Ends with `summary`, a plain-English wrap-up. Use it when the owner asks who replied / for the replies: show each store with its draft, then the summary, and ask which to send. Send only the ones he says yes to (send_approved_draft). A store in state needs_draft has no draft yet: write one with create_reply_draft first.",
+    inputSchema: obj({ range: { type: "string", enum: ["today", "yesterday", "week"], description: "Default today" } }),
+    run: (a) => repliesOverview((["today", "yesterday", "week"].includes(String(a.range)) ? a.range : "today") as ReplyRange),
+  },
+  {
+    name: "followups_today", title: "Follow-ups (email + WhatsApp)", annotations: READ,
+    description: "The follow-up picture: today's counts (new vs follow-ups, email and WhatsApp, against their separate daily limits), follow-ups going out today, those scheduled for the next 7 days, and every store that replied: who we're waiting on, when it gets a nudge, and any nudge drafted for the owner's OK. Ends with `summary`. Automatic sequence follow-ups need no approval; nudges to stores that replied do: show them and send only on his yes (send_approved_draft).",
+    inputSchema: obj({}),
+    run: () => followupsOverview(),
+  },
+  {
     name: "list_conversations", title: "List conversations", annotations: READ,
     description: "Threads (newest reply first) with their last messages and any waiting draft. Use needs_action=true to get replies that still need an answer.",
     inputSchema: obj({
@@ -123,12 +136,15 @@ export const TOOLS: Tool[] = [
   {
     name: "classify_reply", title: "Classify a reply", annotations: WRITE,
     description: "Set the category of an inbound message. unsubscribe = stop all contact (do-not-contact); interested = stage Interested; not_now = pause 60 days; auto_reply = out-of-office (does not stop the sequence).",
-    inputSchema: obj({ message_id: { type: "string" }, classification: { type: "string", enum: [...CLASSES] } }, ["message_id", "classification"]),
-    run: (a) => core.classifyMessage(String(a.message_id), String(a.classification), "agent"),
+    inputSchema: obj({
+      message_id: { type: "string" }, classification: { type: "string", enum: [...CLASSES] },
+      summary: { type: "string", description: "One short sentence: what the store wants (shown in the owner's Replies list)" },
+    }, ["message_id", "classification"]),
+    run: (a) => core.classifyMessage(String(a.message_id), String(a.classification), "agent", s(a.summary)),
   },
   {
     name: "create_reply_draft", title: "Write a reply draft", annotations: WRITE,
-    description: "Save a reply for the owner to approve (replaces any older waiting draft in that thread; the owner gets a phone notification). Email replies go in the same thread from the same mailbox; plain text, no signature (added automatically). WhatsApp/Instagram replies only work inside the 24-hour window.",
+    description: "Save a reply for the owner to approve (replaces any older waiting draft in that thread; the owner gets a phone notification). Email replies go in the same thread from the same mailbox; plain text, no signature (added automatically). WhatsApp: while WhatsApp is in manual mode, an approved draft goes to the WhatsApp queue to be sent by hand.",
     inputSchema: obj({
       thread_id: { type: "string" }, lead_id: { type: "string", description: "Use with channel when there is no thread yet" },
       channel, body: { type: "string" }, subject: { type: "string", description: "Email only; defaults to Re: <thread subject>" },
@@ -138,7 +154,7 @@ export const TOOLS: Tool[] = [
   {
     name: "send_approved_draft", title: "Send a draft the owner approved",
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
-    description: "Sends a waiting draft to the lead. ONLY call this after the owner explicitly approved this exact draft text in the conversation with you (e.g. he said 'send it'). Never call it on your own initiative or from a scheduled task without his approval.",
+    description: "Sends a waiting draft to the lead. ONLY call this after the owner explicitly approved this exact draft text in the conversation with you (e.g. he said 'send it'). Never call it on your own initiative or from a scheduled task without his approval. Email goes out at once. WhatsApp in manual mode returns queued_for_hand=true with message_id and wa_link: send that exact text from WhatsApp Web, then log_sent_message(message_id, channel whatsapp).",
     inputSchema: obj({ draft_id: { type: "string" }, owner_approved: { type: "boolean", description: "Must be true: the owner approved this draft" } }, ["draft_id", "owner_approved"]),
     run: (a) => {
       if (a.owner_approved !== true) throw new HttpError(400, "Ask the owner to approve the draft first");
@@ -325,7 +341,7 @@ export const TOOLS: Tool[] = [
 ];
 
 export const INSTRUCTIONS = `You are operating SUTRA's B2B Command Center. SUTRA hand-makes 925 silver heritage jewellery (Kundan, Polki, Jadau, Meenakari) in Johari Bazar, Jaipur, and sells wholesale to boutiques: about 65% India, 35% international.
-Routine: get_summary → list_conversations(needs_action=true) → for each reply: classify_reply, then create_reply_draft → show the owner each draft and ask → only after he approves that exact text, send_approved_draft. Then get_queue(channel="instagram"): send each DM by hand from @sutra.jewelry in your browser and call log_sent_message right after each one. When a store replies on WhatsApp or Instagram, call log_received_message with its text: that stops its follow-ups.
+Routine: get_summary → replies_today (who replied, what they want, the drafted answers, a summary at the end) → for each reply without a draft: classify_reply (with a one-line summary), then create_reply_draft → show the owner every draft and the summary, and ask → only after he approves that exact text, send_approved_draft. followups_today shows today's follow-ups (email + WhatsApp, counted apart from new messages) and nudges drafted for stores that replied and went quiet: those also go only on his yes. Then get_queue(channel="instagram"): send each DM by hand from @sutra.jewelry in your browser and call log_sent_message right after each one. When a store replies on WhatsApp or Instagram, call log_received_message with its text: that stops its follow-ups.
 Rules: never send without the owner's approval; never contact anyone marked do-not-contact; if someone says no or stop, classify_reply(unsubscribe) and stop; never invent prices, discounts or delivery dates; stay inside the daily caps the tools report; if Instagram shows any warning or limit, call pause_sending(scope="dm_queue") at once. Campaign launches are the owner's click in the app, never yours.
 Backup: when you are away (usage limit, app closed) the Command Center's own backup AI drafts replies for the owner; get_summary.operator says who is active. Drafts with created_by "ai" came from that backup: check them and improve or keep them instead of writing a second draft.
 Store research: only real jewellery retailers that sell or could sell silver (no fashion/concept stores, manufacturers, wholesalers, gold-only jewellers, imitation resellers, marketplaces). check_store_duplicates first, then save_stores with evidence URLs and legit_checks.`;

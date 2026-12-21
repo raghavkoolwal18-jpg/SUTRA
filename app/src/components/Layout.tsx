@@ -1,16 +1,21 @@
 import { type ReactNode } from "react";
 import { NavLink, useLocation } from "react-router-dom";
-import { Inbox, LayoutDashboard, ListChecks, Megaphone, Settings as Cog, Store, Users, OctagonAlert } from "lucide-react";
+import { Inbox, LayoutDashboard, ListChecks, Megaphone, MessageSquareReply, Repeat, Settings as Cog, Store, Users, OctagonAlert } from "lucide-react";
 import { useCounts, useLiveInbox, useSettings } from "../lib/hooks";
 import { cx } from "./ui";
 
-const TABS = [
-  { to: "/", label: "Home", icon: LayoutDashboard, end: true },
-  { to: "/inbox", label: "Inbox", icon: Inbox, badge: "needsAction" as const },
-  { to: "/queues", label: "Queues", icon: ListChecks, badge: "drafts" as const },
-  { to: "/leads", label: "Leads", icon: Users },
+type Tab = { to: string; label: string; icon: typeof Inbox; end?: boolean; badge?: "needsAction" | "drafts"; mobile?: boolean };
+// The phone's bottom bar holds the daily ones; Stores and Campaigns open from Home (and the sidebar).
+const TABS: Tab[] = [
+  { to: "/", label: "Home", icon: LayoutDashboard, end: true, mobile: true },
+  { to: "/replies", label: "Replies", icon: MessageSquareReply, badge: "drafts", mobile: true },
+  { to: "/followups", label: "Follow-ups", icon: Repeat, mobile: true },
+  { to: "/inbox", label: "Inbox", icon: Inbox, badge: "needsAction", mobile: true },
+  { to: "/queues", label: "Queues", icon: ListChecks, mobile: true },
+  { to: "/leads", label: "Leads", icon: Users, mobile: true },
   { to: "/stores", label: "Stores", icon: Store },
-  { to: "/settings", label: "Settings", icon: Cog },
+  { to: "/campaigns", label: "Campaigns", icon: Megaphone },
+  { to: "/settings", label: "Settings", icon: Cog, mobile: true },
 ];
 
 export function Layout({ children }: { children: ReactNode }) {
@@ -30,12 +35,12 @@ export function Layout({ children }: { children: ReactNode }) {
           <div className="text-[11px] uppercase tracking-widest text-muted">B2B Command Center</div>
         </div>
         <nav className="flex-1 space-y-0.5 px-3">
-          {[...TABS.slice(0, 5), { to: "/campaigns", label: "Campaigns", icon: Megaphone }, TABS[5]].map((t) => (
-            <NavLink key={t.to} to={t.to} end={"end" in t ? t.end : false}
+          {TABS.map((t) => (
+            <NavLink key={t.to} to={t.to} end={t.end ?? false}
               className={({ isActive }) => cx("flex items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium", isActive ? "bg-maroon-soft text-maroon" : "text-ink/75 hover:bg-sand/60")}>
               <t.icon className="size-[18px]" />
               <span className="flex-1">{t.label}</span>
-              {"badge" in t && badge(t.badge) > 0 && <span className="rounded-full bg-maroon px-2 text-[11px] text-white">{badge(t.badge)}</span>}
+              {badge(t.badge) > 0 && <span className="rounded-full bg-maroon px-2 text-[11px] text-white">{badge(t.badge)}</span>}
             </NavLink>
           ))}
         </nav>
@@ -53,11 +58,11 @@ export function Layout({ children }: { children: ReactNode }) {
 
       {/* Mobile bottom tabs */}
       <nav className="fixed inset-x-0 bottom-0 z-40 border-t border-line bg-paper/95 backdrop-blur lg:hidden safe-bottom">
-        <div className="grid grid-cols-6">
-          {TABS.map((t) => (
+        <div className="grid grid-cols-7">
+          {TABS.filter((t) => t.mobile).map((t) => (
             <NavLink key={t.to} to={t.to} end={t.end}
-              className={({ isActive }) => cx("relative flex flex-col items-center gap-0.5 py-2 text-[10px] font-medium", isActive ? "text-maroon" : "text-ink/55")}>
-              <t.icon className="size-[22px]" strokeWidth={1.8} />
+              className={({ isActive }) => cx("relative flex flex-col items-center gap-0.5 py-2 text-[9.5px] font-medium leading-tight", isActive ? "text-maroon" : "text-ink/55")}>
+              <t.icon className="size-[21px]" strokeWidth={1.8} />
               {t.label}
               {badge(t.badge) > 0 && (
                 <span className="absolute right-[calc(50%-20px)] top-1 min-w-4 rounded-full bg-maroon px-1 text-center text-[10px] leading-4 text-white">{badge(t.badge)}</span>

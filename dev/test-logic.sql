@@ -82,8 +82,9 @@ do $$ declare r jsonb; begin
   assert (r->>'enrolled_now')::int = 2, r::text;
 end $$;
 do $$ declare n int; begin
+  -- Two tracks per store (email, and the chat step): 2 stores x 2 tracks.
   select count(*) into n from claim_due_enrollments(10);
-  assert n = 2, 'claimed ' || n;
+  assert n = 4, 'claimed ' || n;
 end $$;
 
 -- Simulate the scheduler queueing step 1 for Silver Bloom, then the dispatcher sending it.
@@ -93,9 +94,12 @@ from enrollments e join leads l on l.id = e.lead_id where l.store_name = 'Silver
 update messages set status = 'sent', sent_at = now() - interval '2 days', thread_key = 'gm-thread-1', rfc_message_id = '<abc@x>' where id = '00000000-0000-0000-0000-0000000000a1';
 do $$ declare e enrollments; t threads; l leads; begin
   select e2.* into e from enrollments e2 join leads l2 on l2.id = e2.lead_id where l2.store_name = 'Silver Bloom';
-  assert e.current_step = 1 and e.next_step_no = 2, 'advanced ' || e.current_step || '/' || e.next_step_no;
+  -- The email track moved on to step 3, due 3 days after its first email (sent 2 days ago); the chat
+  -- step (2) was claimed and waits for its own message, whatever the email track does.
+  assert e.current_step = 1 and e.email_step = 3 and e.chat_step = 2, 'advanced ' || e.current_step || '/' || e.email_step || '/' || e.chat_step;
   assert e.email_thread_key = 'gm-thread-1' and e.last_rfc_message_id = '<abc@x>';
-  assert e.next_due_at > now() - interval '1 day 1 hour' and e.next_due_at < now(), 'due anchored to day 0 + 1 day: ' || e.next_due_at;
+  assert e.email_due_at > now() + interval '23 hours' and e.email_due_at < now() + interval '25 hours', 'email track anchored to its first email + 3 days: ' || e.email_due_at;
+  assert e.chat_due_at is null and e.next_step_no = 3 and e.next_due_at = e.email_due_at, 'summary columns follow the tracks';
   select * into t from threads where lead_id = e.lead_id and channel = 'email';
   assert t.id is not null and t.last_direction = 'out' and not t.needs_action;
   select * into l from leads where id = e.lead_id;

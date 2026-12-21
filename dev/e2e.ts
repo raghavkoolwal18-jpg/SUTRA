@@ -549,6 +549,97 @@ const w4 = await app("operator_check");
 check("'Duet only' mode never hands over", w4.body.active === "duet" && w4.body.failover === false, w4.body);
 await sb.from("settings").upsert({ key: "operator", value: { mode: "auto", offline_after_minutes: 120, reply_wait_minutes: 60 } });
 
+// ---------------------------------------------------------------------------
+section("Follow-ups (two tracks, separate limits, nudges) and the replies view");
+{
+  const ago = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
+  await sb.from("settings").upsert({ key: "kill_switch", value: false });
+  await sb.from("settings").upsert({ key: "channel_paused", value: { email: false, whatsapp: false, instagram: false } });
+  const tc = await sb.from("campaigns").insert({ name: "Tracks test", status: "running", created_by: "owner" }).select("id").single();
+  const tcId = tc.data!.id as string;
+  const tsteps = await sb.from("sequence_steps").insert([
+    // Every row names the same columns: a bulk insert fills a column one row leaves out with null.
+    { campaign_id: tcId, step_no: 1, channel: "whatsapp", day_offset: 0, subject_template: null, body_template: "Hello {store}, WhatsApp intro", is_followup_in_thread: false },
+    { campaign_id: tcId, step_no: 2, channel: "email", day_offset: 0, subject_template: "Silver for {store}", body_template: "Email intro to {store}", is_followup_in_thread: false },
+    { campaign_id: tcId, step_no: 3, channel: "email", day_offset: 3, subject_template: null, body_template: "Email follow-up", is_followup_in_thread: true },
+    { campaign_id: tcId, step_no: 4, channel: "whatsapp", day_offset: 6, subject_template: null, body_template: "WhatsApp follow-up", is_followup_in_thread: false },
+  ]);
+  check("the test campaign's steps are saved", !tsteps.error, tsteps.error);
+  await app("import_leads", { rows: [{ store_name: "Two Track Jewels", city: "Jaipur", region: "india", email: "owner@twotrack.example.in", phone: "+919811177001" }] });
+  await app("run_job", { job: "verify-emails" });
+  const tl = await sb.from("leads").select("id, email_status").eq("store_name", "Two Track Jewels").single();
+  const tlId = tl.data!.id as string;
+  await sb.from("leads").update({ whatsapp_ok: true, published_whatsapp: true }).eq("id", tlId);
+  check("the test store's email is verified", ["ok", "catch_all"].includes(String(tl.data?.email_status)), tl.data);
+  await sb.rpc("enroll_leads", { p_campaign_id: tcId, p_lead_ids: [tlId] });
+  await app("run_job", { job: "schedule" });
+  const firstTwo = await sb.from("messages").select("id, channel, step_no, kind, status").eq("lead_id", tlId).eq("direction", "out").order("step_no");
+  check("both tracks start at once: the WhatsApp intro and the first email are queued together",
+    (firstTwo.data ?? []).length === 2 && firstTwo.data!.every((m) => m.status === "queued" && m.kind === "new"), firstTwo.data);
+
+  // The WhatsApp intro went 7 days ago; the first email is still waiting behind the mailbox's warm-up cap.
+  const waIntro = firstTwo.data!.find((m) => m.channel === "whatsapp")!;
+  await tool("log_sent_message", { message_id: waIntro.id, channel: "whatsapp", sent_at: ago(7) });
+  await app("run_job", { job: "schedule" });
+  const waFu = await sb.from("messages").select("id, step_no, kind, status").eq("lead_id", tlId).eq("step_no", 4).maybeSingle();
+  const emailIntro = await sb.from("messages").select("status").eq("lead_id", tlId).eq("step_no", 2).single();
+  check("the day-6 WhatsApp follow-up is queued while the first email still waits (tracks don't block each other)",
+    waFu.data?.status === "queued" && waFu.data?.kind === "followup" && emailIntro.data?.status === "queued", { waFu: waFu.data, email: emailIntro.data });
+
+  // Follow-ups have their own daily allowance: a mailbox with no room for new emails still sends one.
+  await sb.from("messages").update({ status: "sent", sent_at: ago(4), sender_id: sender.data!.id, thread_key: "tt-thread", rfc_message_id: "<tt@x>" })
+    .eq("lead_id", tlId).eq("step_no", 2);
+  await app("run_job", { job: "schedule" });
+  const emFu = await sb.from("messages").select("id, kind, status, subject").eq("lead_id", tlId).eq("step_no", 3).maybeSingle();
+  check("the day-3 email follow-up is queued as a follow-up, in the same thread", emFu.data?.status === "queued" && emFu.data?.kind === "followup" && /^Re:/.test(emFu.data?.subject ?? ""), emFu.data);
+  await sb.from("senders").update({ base_cap: 0, ramp_start_date: null, followup_cap: 2, next_send_at: ago(1), paused: false, min_gap_minutes: 1, max_gap_minutes: 2 }).eq("id", sender.data!.id);
+  const fuTick = await app("run_job", { job: "tick" });
+  const emFuAfter = await sb.from("messages").select("status").eq("id", emFu.data!.id).single();
+  const stats = await sb.from("sender_stats").select("today_cap, new_sent_today, followup_sent_today, followup_cap_today").eq("id", sender.data!.id).single();
+  check("with the new-email cap used up, the follow-up still goes (its own allowance)",
+    emFuAfter.data?.status === "sent" && stats.data?.today_cap === 0 && (stats.data?.followup_sent_today ?? 0) >= 1, { tick: fuTick.body, msg: emFuAfter.data, stats: stats.data });
+
+  const fu = await tool("followups_today");
+  check("followups_today gives today's numbers per channel and a summary",
+    !fu.isError && typeof fu.data?.today?.email?.followup_cap === "number" && /Email today: .* new \+ .* follow-ups/.test(fu.data?.summary ?? ""), fu.text?.slice(0, 400));
+
+  // A store replies, we answer, then nothing for 4 days: a nudge is drafted for the owner's OK.
+  await tool("log_received_message", { lead_id: tlId, channel: "whatsapp", body: "Please send me the line sheet", received_at: ago(5) });
+  await tool("log_sent_message", { lead_id: tlId, channel: "whatsapp", body: "Here it is! https://example.test/sheet", sent_at: ago(4) });
+  await sb.from("leads").update({ stage: "line_sheet_sent" }).eq("id", tlId);
+  const m1 = await app("run_job", { job: "maintenance" });
+  const nudge = await sb.from("drafts").select("id, channel, kind, status, body").eq("lead_id", tlId).eq("kind", "nudge").maybeSingle();
+  check("a quiet store that got our answer gets a nudge drafted (not sent)",
+    nudge.data?.status === "waiting" && nudge.data?.channel === "whatsapp" && /line sheet/i.test(nudge.data?.body ?? ""), { maint: m1.body?.nudges, nudge: nudge.data });
+  const m2 = await app("run_job", { job: "maintenance" });
+  const nudges = await sb.from("drafts").select("id").eq("lead_id", tlId).eq("kind", "nudge");
+  check("only one nudge is drafted for it", (nudges.data ?? []).length === 1, { maint: m2.body?.nudges, n: nudges.data });
+  const fu2 = await tool("followups_today");
+  const row = (fu2.data?.replied_stores ?? []).find((r: any) => r.lead_id === tlId);
+  check("followups_today lists the store as waiting on them, with its nudge", row?.waiting_on === "them" && row?.draft?.kind === "nudge", row);
+
+  // On the owner's yes, a WhatsApp answer goes to the front of the WhatsApp queue to be sent by hand.
+  const sentNudge = await tool("send_approved_draft", { draft_id: nudge.data!.id, owner_approved: true });
+  check("an approved WhatsApp nudge waits in the WhatsApp queue (manual mode), with a wa.me link",
+    !sentNudge.isError && sentNudge.data?.queued_for_hand === true && /wa\.me/.test(sentNudge.data?.wa_link ?? ""), sentNudge.text);
+  const waq = await tool("get_queue", { channel: "whatsapp" });
+  check("it is first in the WhatsApp queue", !waq.isError && waq.data?.items?.[0]?.message_id === sentNudge.data?.message_id && waq.data?.items?.[0]?.kind === "reply", waq.data?.items?.slice(0, 2));
+  await tool("log_sent_message", { message_id: sentNudge.data!.message_id, channel: "whatsapp" });
+  const nudgeAfter = await sb.from("drafts").select("status").eq("id", nudge.data!.id).single();
+  check("once sent by hand, the nudge shows as sent", nudgeAfter.data?.status === "sent", nudgeAfter.data);
+
+  const rep = await tool("replies_today", { range: "week" });
+  const store = (rep.data?.stores ?? []).find((x: any) => x.lead_id === tlId);
+  check("replies_today lists who replied, what they want, and ends with a summary",
+    !rep.isError && !!store && /line sheet/i.test(store.wants) && /store(s)? replied/.test(rep.data?.summary ?? ""), { summary: rep.data?.summary, store });
+  const repApp = await app("replies_overview", { range: "today" });
+  check("the app gets the same replies view", repApp.status === 200 && Array.isArray(repApp.body?.stores) && typeof repApp.body?.summary === "string", repApp.body?.summary);
+  const lim = await app("set_followup_limits", { wa_followup_cap: 12, nudge_after_days: 4 });
+  const fuApp = await app("followups_overview");
+  check("the owner can change the follow-up limits", lim.status === 200 && fuApp.body?.settings?.wa_followup_cap === 12 && fuApp.body?.settings?.nudge_after_days === 4, { lim: lim.body, s: fuApp.body?.settings });
+  await sb.from("campaigns").update({ status: "done" }).eq("id", tcId);
+}
+
 const revoke = await app("revoke_agent_key");
 const afterRevoke = await mcp("tools/list");
 check("revoking the key cuts Duet off immediately", revoke.status === 200 && afterRevoke.status === 401, afterRevoke);

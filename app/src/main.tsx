@@ -10,6 +10,8 @@ import { Loading, ToastProvider } from "./components/ui";
 import Login from "./pages/Login";
 import Dashboard from "./pages/Dashboard";
 import InboxPage from "./pages/Inbox";
+import RepliesPage from "./pages/Replies";
+import FollowupsPage from "./pages/Followups";
 import Queues from "./pages/Queues";
 import Leads from "./pages/Leads";
 import Campaigns, { CampaignEditor } from "./pages/Campaigns";
@@ -63,6 +65,8 @@ function App() {
       <NotificationNavigator />
       <Routes>
         <Route path="/" element={<Dashboard />} />
+        <Route path="/replies" element={<RepliesPage />} />
+        <Route path="/followups" element={<FollowupsPage />} />
         <Route path="/inbox" element={<InboxPage />} />
         <Route path="/queues" element={<Queues />} />
         <Route path="/leads" element={<Leads />} />
