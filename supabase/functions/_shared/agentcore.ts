@@ -242,6 +242,7 @@ export async function queueItems(channel: "instagram" | "whatsapp", max = 200): 
       country: lead.country,
       message: r.body,
       step_no: r.step_no,
+      campaign_id: r.campaign_id,
       kind: r.kind ?? "new",
       // Ask the owner to attach the line-sheet PDF in the chat; this text is its caption.
       attach_line_sheet: !!r.attach_line_sheet,

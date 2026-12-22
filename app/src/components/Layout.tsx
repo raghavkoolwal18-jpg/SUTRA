@@ -1,15 +1,16 @@
 import { type ReactNode } from "react";
 import { NavLink, useLocation } from "react-router-dom";
 import { Inbox, LayoutDashboard, ListChecks, Megaphone, MessageSquareReply, Repeat, Settings as Cog, Store, Users, OctagonAlert } from "lucide-react";
-import { useCounts, useLiveInbox, useSettings } from "../lib/hooks";
+import { repliesWaiting, useAppBadge, useCounts, useLiveInbox, useSettings } from "../lib/hooks";
 import { cx } from "./ui";
 
-type Tab = { to: string; label: string; icon: typeof Inbox; end?: boolean; badge?: "needsAction" | "drafts"; mobile?: boolean };
+type BadgeKey = "replies" | "nudges" | "needsAction";
+type Tab = { to: string; label: string; icon: typeof Inbox; end?: boolean; badge?: BadgeKey; mobile?: boolean };
 // The phone's bottom bar holds the daily ones; Stores and Campaigns open from Home (and the sidebar).
 const TABS: Tab[] = [
   { to: "/", label: "Home", icon: LayoutDashboard, end: true, mobile: true },
-  { to: "/replies", label: "Replies", icon: MessageSquareReply, badge: "drafts", mobile: true },
-  { to: "/followups", label: "Follow-ups", icon: Repeat, mobile: true },
+  { to: "/replies", label: "Replies", icon: MessageSquareReply, badge: "replies", mobile: true },
+  { to: "/followups", label: "Follow-ups", icon: Repeat, badge: "nudges", mobile: true },
   { to: "/inbox", label: "Inbox", icon: Inbox, badge: "needsAction", mobile: true },
   { to: "/queues", label: "Queues", icon: ListChecks, mobile: true },
   { to: "/leads", label: "Leads", icon: Users, mobile: true },
@@ -24,7 +25,10 @@ export function Layout({ children }: { children: ReactNode }) {
   const settings = useSettings();
   const loc = useLocation();
   const killed = settings.data?.kill_switch === true;
-  const badge = (k?: "needsAction" | "drafts") => (k ? counts.data?.[k] ?? 0 : 0);
+  const live = counts.data?.live;
+  const badges: Record<BadgeKey, number> = { replies: repliesWaiting(live), nudges: live?.nudge_drafts ?? 0, needsAction: counts.data?.needsAction ?? 0 };
+  const badge = (k?: BadgeKey) => (k ? badges[k] : 0);
+  useAppBadge(live && badges.replies + badges.nudges);
 
   return (
     <div className="min-h-full lg:flex">

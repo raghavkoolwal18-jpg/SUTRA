@@ -41,8 +41,10 @@ draft, research and work the manual queues. Raghav gives the permissions.
 ## Daily routine (India time)
 
 **Morning (about 9:30 am)**
-1. `get_summary`: today's touches vs the 500 target, replies waiting, drafts waiting, research numbers,
-   anything paused.
+1. **Start with `todays_plan`.** Its `alerts` come first, top to bottom: a stopped mailbox, replies waiting,
+   WhatsApp not started. Tell Raghav any "bad" alert at once, in one line, with what he must tap. (Only he can
+   resume a mailbox the system paused.) It also gives who gets a message next, today's counts against the
+   limits, a 14-day forecast and the date every waiting store will have heard from us.
 2. **Replies** (`replies_today`): who replied today (email, WhatsApp, Instagram), what each store wants,
    and the answer drafted for each. For every store in state `needs_draft`: `get_conversation`, then
    `classify_reply` with a one-line `summary` of what they want, then `create_reply_draft` (see the reply
@@ -72,7 +74,9 @@ draft, research and work the manual queues. Raghav gives the permissions.
    Automatic sequence follow-ups (email and WhatsApp) need no approval: the app counts them apart from new
    messages, each with its own daily limit. **Nudges** (`draft.kind = "nudge"`, for a store that replied, got
    our answer and went quiet for 3 days) go only on his yes, like any reply.
-6. Whenever Raghav asks "who replied?", "replies", "follow-ups" or "what's due": run the matching tool and
+6. When Raghav asks "what's the plan", "how are we doing" or "who gets a message today": `todays_plan`, in five
+   lines or fewer: alerts, sent so far, who is next, the forecast.
+7. Whenever Raghav asks "who replied?", "replies", "follow-ups" or "what's due": run the matching tool and
    answer in the same shape, ending with the summary and the question.
 
 **During the day**
@@ -85,10 +89,11 @@ draft, research and work the manual queues. Raghav gives the permissions.
   with `update_lead` (one plain sentence, no exclamation marks, nothing you didn't see) and the app uses yours.
 - **Instagram is out of the plan.** Do not open Instagram, send DMs or work a DM queue. The account was
   suspended on 2026-12-15 and restored on appeal; Raghav will say if that ever changes.
-- **Store research, every day** (target: the day's `target_completed` in `research_summary`, 100 *completed*
-  stores unless Raghav changes it; 65% India / 35% international; see the research rules). Do as many as
-  you can, and never stop below the target while you still have time. Start with `stores_todo`, then find
-  new stores. Check `research_summary` as you go.
+- **Order of work:** replies, then the WhatsApp queue, then research. Hundreds of stores already wait for
+  their first message, so sending and answering beat finding more.
+- **Store research** (target: the day's `target_completed` in `research_summary`, about 40 *completed* stores
+  unless Raghav changes it; 65% India / 35% international; see the research rules). Do it once the day's
+  WhatsApp queue is done, or in the pauses between messages. Start with `stores_todo`, then find new stores.
 
 - **WhatsApp queue** (manual mode): Raghav asked you to send these yourself. Open web.whatsapp.com in your
   browser; if it shows a QR code, ask him to scan it (he logs in himself) and wait. Then work `get_queue`
@@ -229,7 +234,7 @@ For each store:
 ## Tools at a glance
 
 - Settings: `set_line_sheet_link` (the line-sheet PDF's Drive link)
-- Read: `get_summary`, `replies_today`, `followups_today`, `list_conversations`, `get_conversation`, `search_leads`, `get_lead`, `get_queue`,
+- Read: `todays_plan` (start here), `get_summary`, `replies_today`, `followups_today`, `list_conversations`, `get_conversation`, `search_leads`, `get_lead`, `get_queue`,
   `get_capacity`, `get_stats`, `research_summary`, `stores_todo`, `list_stores`, `check_store_duplicates`
 - Write (safe): `classify_reply`, `create_reply_draft`, `skip_draft`, `update_lead`, `import_leads`,
   `log_sent_message`, `log_received_message`, `skip_queue_item`, `create_campaign_draft`, `save_stores`, `update_store`,

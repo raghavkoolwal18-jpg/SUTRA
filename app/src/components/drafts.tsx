@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { Bot, ExternalLink, Paperclip, Send, Sparkles } from "lucide-react";
 import { api } from "../lib/api";
@@ -23,7 +23,11 @@ export interface DraftLite {
 interface SendResult { message_id: string; queued_for_hand?: boolean; wa_link?: string }
 
 /** A drafted answer the owner can edit, then approve (nothing goes without his tap) or skip. */
-export function DraftEditor({ d, store, phone, onDone }: { d: DraftLite; store: string; phone?: string | null; onDone: () => void }) {
+export function DraftEditor({ d, store, phone, onDone, onDirty }: {
+  d: DraftLite; store: string; phone?: string | null; onDone: () => void;
+  /** Told when this draft has edits that are not saved yet, and when they are gone. */
+  onDirty?: (draftId: string, dirty: boolean) => void;
+}) {
   const toast = useToast();
   const [body, setBody] = useState(d.body);
   const [subject, setSubject] = useState(d.subject ?? "");
@@ -53,8 +57,17 @@ export function DraftEditor({ d, store, phone, onDone }: { d: DraftLite; store: 
   const toggle = useMutation({
     mutationFn: (v: boolean) => api("set_draft_line_sheet", { draft_id: d.id, attach: v }),
     onMutate: (v) => setAttach(v),
+    onSuccess: () => onDone(),
     onError: (e) => { toast.bad(errorText(e)); setAttach(!!d.attach_line_sheet); },
   });
+  const dirty = body !== d.body || subject !== (d.subject ?? "") || attach !== !!d.attach_line_sheet || toggle.isPending;
+  const dirtyCb = useRef(onDirty);
+  useEffect(() => { dirtyCb.current = onDirty; });
+  useEffect(() => {
+    if (!dirty) return;
+    dirtyCb.current?.(d.id, true);
+    return () => dirtyCb.current?.(d.id, false);
+  }, [d.id, dirty]);
   const link = handLink ?? (phone ? `https://wa.me/${phone.replace(/\D/g, "")}?text=${encodeURIComponent(d.body)}` : null);
   const markSent = useMutation({
     mutationFn: () => api("log_touch", { message_id: d.message_id, channel: "whatsapp" }),

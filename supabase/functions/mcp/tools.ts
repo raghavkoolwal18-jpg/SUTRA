@@ -2,6 +2,7 @@
 import * as core from "../_shared/agentcore.ts";
 import { CLASSES } from "../_shared/ai.ts";
 import { HttpError } from "../_shared/http.ts";
+import { planOverview } from "../_shared/plan.ts";
 import { followupsOverview, repliesOverview, type ReplyRange } from "../_shared/followups.ts";
 
 type Args = Record<string, unknown>;
@@ -101,6 +102,12 @@ export const TOOLS: Tool[] = [
     name: "get_summary", title: "Today's summary", annotations: READ,
     description: "Today's numbers: touches vs target, sent per channel, replies, threads waiting, drafts waiting, DM/WhatsApp queue sizes, research progress, and whether anything is paused. Call this first.",
     inputSchema: obj({}), run: () => core.summary(),
+  },
+  {
+    name: "todays_plan", title: "Today's plan", annotations: READ,
+    description: "Start here. What needs attention now (stopped mailbox, replies waiting, WhatsApp not started), exactly who gets the next emails and WhatsApp messages in order, today's counts against the limits, a 14-day forecast, and the date by which every waiting store will have had its first message at today's limits. Do the alerts first, top to bottom, then replies, then the WhatsApp queue.",
+    inputSchema: obj({}),
+    run: () => planOverview(),
   },
   {
     name: "replies_today", title: "Who replied (with answers to approve)", annotations: READ,
@@ -351,7 +358,7 @@ export const TOOLS: Tool[] = [
 ];
 
 export const INSTRUCTIONS = `You are operating SUTRA's B2B Command Center. SUTRA hand-makes 925 silver heritage jewellery (Kundan, Polki, Jadau, Meenakari) in Johari Bazar, Jaipur, and sells wholesale to boutiques: about 65% India, 35% international.
-Routine: get_summary → replies_today (who replied, what they want, the drafted answers, a summary at the end) → for each reply without a draft: classify_reply (with a one-line summary), then create_reply_draft → show the owner every draft and the summary, and ask → only after he approves that exact text, send_approved_draft. followups_today shows today's follow-ups (email + WhatsApp, counted apart from new messages) and nudges drafted for stores that replied and went quiet: those also go only on his yes. Then get_queue(channel="instagram"): send each DM by hand from @sutra.jewelry in your browser and call log_sent_message right after each one. When a store replies on WhatsApp or Instagram, call log_received_message with its text: that stops its follow-ups, drafts the standard line-sheet answer and alerts the owner's phone. Drafts with created_by "auto" are that standard answer: if the store asked something specific, rewrite it with create_reply_draft (the line sheet stays attached).
+Routine: todays_plan (alerts first) → replies_today (who replied, what they want, the drafted answers, a summary at the end) → for each reply without a draft: classify_reply (with a one-line summary), then create_reply_draft → show the owner every draft and the summary, and ask → only after he approves that exact text, send_approved_draft. followups_today shows today's follow-ups (email + WhatsApp, counted apart from new messages) and nudges drafted for stores that replied and went quiet: those also go only on his yes. Then get_queue(channel="instagram"): send each DM by hand from @sutra.jewelry in your browser and call log_sent_message right after each one. When a store replies on WhatsApp or Instagram, call log_received_message with its text: that stops its follow-ups, drafts the standard line-sheet answer and alerts the owner's phone. Drafts with created_by "auto" are that standard answer: if the store asked something specific, rewrite it with create_reply_draft (the line sheet stays attached).
 Rules: never send without the owner's approval; never contact anyone marked do-not-contact; if someone says no or stop, classify_reply(unsubscribe) and stop; never invent prices, discounts or delivery dates; stay inside the daily caps the tools report; if Instagram shows any warning or limit, call pause_sending(scope="dm_queue") at once. Campaign launches are the owner's click in the app, never yours.
 Backup: when you are away (usage limit, app closed) the Command Center's own backup AI drafts replies for the owner; get_summary.operator says who is active. Drafts with created_by "ai" came from that backup: check them and improve or keep them instead of writing a second draft.
 Store research: only real jewellery retailers that sell or could sell silver (no fashion/concept stores, manufacturers, wholesalers, gold-only jewellers, imitation resellers, marketplaces). check_store_duplicates first, then save_stores with evidence URLs and legit_checks.`;

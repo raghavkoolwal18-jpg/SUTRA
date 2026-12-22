@@ -12,6 +12,7 @@ import { logEvent } from "../_shared/events.ts";
 import { HttpError, json, readJson } from "../_shared/http.ts";
 import { importLeads, importStores } from "../_shared/importer.ts";
 import { history, writeAiDraft } from "../_shared/inbound.ts";
+import { planOverview } from "../_shared/plan.ts";
 import { createNudges, followupsOverview, repliesOverview, type ReplyRange } from "../_shared/followups.ts";
 import { sendEmail } from "../_shared/mail/index.ts";
 import { oauthRedirectUri, oauthStartUrl } from "../_shared/mail/oauth.ts";
@@ -365,6 +366,7 @@ const ACTIONS: Record<string, (c: Ctx) => Promise<unknown>> = {
   skip_queue_item: async ({ p }) => await core.skipQueued(id(p.message_id, "message_id"), "owner"),
   capacity: async () => await core.capacity(),
   replies_overview: async ({ p }) => await repliesOverview((["today", "yesterday", "week"].includes(String(p.range)) ? p.range : "today") as ReplyRange),
+  plan_overview: async () => await planOverview(),
   followups_overview: async () => await followupsOverview(),
   set_followup_limits: setFollowupLimits,
   check_nudges: async () => await createNudges(),

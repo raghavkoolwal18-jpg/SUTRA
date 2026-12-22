@@ -177,7 +177,7 @@ export async function followupsOverview(): Promise<Row> {
   };
 
   const live = senders.filter((s) => s.cold_enabled && s.token_status === "ok");
-  const sum = (k: string, rows = live) => rows.filter((s) => !s.paused).reduce((n, s) => n + Number(s[k] ?? 0), 0);
+  const sum = (k: string, rows = live) => rows.reduce((n, s) => n + Number(s[k] ?? 0), 0);
   const emailFuDue = queued.filter((m) => m.channel === "email").length;
   const waFuDue = queued.filter((m) => m.channel === "whatsapp").length;
   const waNewCap = Math.min(settings.wa_daily_cap, tierLimit(settings.whatsapp.messaging_limit));
@@ -223,6 +223,18 @@ export async function followupsOverview(): Promise<Row> {
   }
   dueToday.forEach((d) => { d.what = label(d.channel, msgCampaign.get(String(d.message_id)), d.step_no); });
 
+  // A store that never had its first message on a channel gets that one in the follow-up's slot (see
+  // sequence.ts), so it isn't a follow-up and isn't listed as one.
+  const reached = new Set<string>();
+  const upcomingLeads = [...new Set(upcoming.map((e) => e.lead_id as string))];
+  for (let i = 0; i < upcomingLeads.length; i += 100) {
+    const rows = await must<{ lead_id: string; channel: string }[]>(
+      db().from("messages").select("lead_id, channel").eq("direction", "out").in("lead_id", upcomingLeads.slice(i, i + 100))
+        .not("status", "in", "(cancelled,failed,bounced)"),
+    );
+    rows.forEach((r) => reached.add(`${r.lead_id}:${r.channel}`));
+  }
+
   const next: Row[] = [];
   for (const e of upcoming) {
     const lead = e.leads as Row;
@@ -234,6 +246,7 @@ export async function followupsOverview(): Promise<Row> {
       const channel = lane === "email" ? "email" : (s?.channel === "instagram" ? "instagram" : "whatsapp");
       if (channel === "email" && !lead.email) continue;
       if (channel === "whatsapp" && !lead.phone_e164) continue;
+      if (!reached.has(`${e.lead_id}:${channel}`)) continue;
       next.push({ lead_id: e.lead_id, store: lead.store_name, city: lead.city, country: lead.country, channel, step_no: stepNo, what: label(channel, e.campaign_id, stepNo), due_at: due });
     }
   }

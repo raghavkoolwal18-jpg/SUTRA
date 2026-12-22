@@ -294,7 +294,7 @@ function Limits({ st }: { st: Any }) {
       ))}
       <div className="grid gap-3 sm:grid-cols-2">
         <TextSetting label="Rest days after a store finishes a sequence" type="number" value={s.pause_days_after_sequence} onSave={(v) => put("pause_days_after_sequence", n(v, 0, 365))} />
-        <TextSetting label="Manual queue items expire after (days)" type="number" value={s.manual_queue_expiry_days} onSave={(v) => put("manual_queue_expiry_days", n(v, 1, 30))} />
+        <TextSetting label="Instagram DMs expire after (days)" type="number" value={s.manual_queue_expiry_days} onSave={(v) => put("manual_queue_expiry_days", n(v, 1, 30))} />
       </div>
     </Section>
   );

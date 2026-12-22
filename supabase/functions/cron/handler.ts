@@ -1,6 +1,7 @@
 // Called by pg_cron (pg_net) with the shared x-cron-secret header.
 import { requireCron } from "../_shared/auth.ts";
 import { operatorWatch } from "../_shared/backup.ts";
+import { watchdog } from "../_shared/plan.ts";
 import { remindWaitingReplies } from "../_shared/replydraft.ts";
 import { dispatchEmail, dispatchWhatsApp } from "../_shared/dispatch.ts";
 import { runDnsChecks } from "../_shared/dns.ts";
@@ -38,7 +39,14 @@ export async function runJob(job: string): Promise<unknown> {
       } catch (e) {
         reminders = { error: e instanceof Error ? e.message : String(e) };
       }
-      return { ...steps, operator, reminders };
+      // Anything that has stopped (a paused mailbox, an unworked WhatsApp queue) reaches the owner's phone.
+      let watch: unknown;
+      try {
+        watch = await watchdog();
+      } catch (e) {
+        watch = { error: e instanceof Error ? e.message : String(e) };
+      }
+      return { ...steps, operator, reminders, watch };
     }
     case "verify-emails": return await verifyPending();
     case "maintenance": return await maintenance();

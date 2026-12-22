@@ -4,7 +4,7 @@ import { type Assist, type Classification, replyAssist, type ThreadLine } from "
 import { logEvent } from "./events.ts";
 import { checkSenderBounces, pauseSender } from "./health.ts";
 import { type InboundMail, listInbox, MailAuthError } from "./mail/index.ts";
-import { isAutoReply, parseBounce, stripQuoted } from "./mail/parse.ts";
+import { isAutoReply, isDeliveryNotice, parseBounce, stripQuoted } from "./mail/parse.ts";
 import { notify } from "./notify.ts";
 import { draftAnswer, tellOwnerAboutReply } from "./replydraft.ts";
 import { activeOperator, describeAiError, keywordClassify, noteAiFailure } from "./operator.ts";
@@ -183,9 +183,26 @@ async function matchLead(mail: InboundMail): Promise<Lead | null> {
   return null;
 }
 
+/**
+ * Did another recipient's server also block this mailbox in its last 20 sends?
+ * The same report is read again on the next polls (they overlap), so its own recipients don't count.
+ */
+async function hasOtherBlock(senderId: string, recipients: string[]): Promise<boolean> {
+  const last = await must<{ to_address: string | null; status: string; error: string | null }[]>(
+    db().from("messages").select("to_address, status, error").eq("channel", "email").eq("direction", "out").eq("sender_id", senderId)
+      .not("sent_at", "is", null).order("sent_at", { ascending: false }).limit(20),
+  );
+  return last.some((m) => m.status === "bounced" && (m.error ?? "").startsWith("block") && !recipients.includes((m.to_address ?? "").toLowerCase()));
+}
+
 async function handleBounce(sender: Sender, mail: InboundMail): Promise<boolean> {
+  if (isDeliveryNotice(mail)) return true; // nothing failed: neither a bounce nor a reply
   const bounce = parseBounce(mail);
   if (!bounce) return false;
+  // Claimed before acting: the overlapping next check must not count the same report again.
+  const { error: seen } = await db().from("bounce_reports").insert({ external_id: mail.externalId, sender_id: sender.id });
+  if (seen?.code === "23505") return true;
+  if (seen) throw new Error(`Couldn't record the bounce report: ${seen.message}`);
   for (const rcpt of bounce.recipients.length ? bounce.recipients : []) {
     const orig = await maybe<{ id: string; lead_id: string }>(
       db().from("messages").select("id, lead_id").eq("channel", "email").eq("direction", "out").eq("sender_id", sender.id)
@@ -194,10 +211,13 @@ async function handleBounce(sender: Sender, mail: InboundMail): Promise<boolean>
     if (!orig) continue;
     await db().from("messages").update({ status: "bounced", error: `${bounce.kind} bounce ${bounce.statusCode ?? ""} ${bounce.reason}`.trim().slice(0, 500) }).eq("id", orig.id);
     if (bounce.kind === "hard") await db().rpc("set_email_status", { p_kind: "lead", p_id: orig.lead_id, p_status: "invalid" });
-    await logEvent("email_bounced", "system", { sender: sender.email, recipient: rcpt, kind: bounce.kind, code: bounce.statusCode }, orig.lead_id);
+    await logEvent("email_bounced", "system", { sender: sender.email, recipient: rcpt, kind: bounce.kind, code: bounce.statusCode, sender_blocked: bounce.senderBlocked }, orig.lead_id);
   }
-  if (bounce.kind === "block" || /^5\.7\./.test(bounce.statusCode ?? "")) {
-    await pauseSender(sender.id, `Blocked by the receiving server (${bounce.statusCode ?? "5.7.x"}): ${bounce.reason.slice(0, 160)}`);
+  const code = bounce.statusCode ?? "no code";
+  if (bounce.senderBlocked) {
+    await pauseSender(sender.id, `Blocked by the receiving server (${code}): ${bounce.reason.slice(0, 160)}`);
+  } else if ((bounce.kind === "block" || /^5\.7\./.test(bounce.statusCode ?? "")) && await hasOtherBlock(sender.id, bounce.recipients)) {
+    await pauseSender(sender.id, `Second block in its last 20 emails (${code}): ${bounce.reason.slice(0, 160)}`);
   } else {
     await checkSenderBounces(sender.id);
   }

@@ -321,13 +321,18 @@ check("once the warm-up reaches its full cap, the gap is put back automatically"
 const trackedAfter = await sb.from("settings").select("value").eq("key", "warmup_gap_senders").single();
 check("the restored mailbox is no longer tracked", Array.isArray(trackedAfter.data?.value) && trackedAfter.data!.value.length === 0, trackedAfter.data);
 
-// A chat message nobody sends must warn the owner before it is dropped, not vanish quietly.
-const oldQueued = await sb.from("messages").select("id").eq("direction", "out").limit(1);
-check("there is an outbound message to age for the queue-warning check", !!oldQueued.data?.[0], oldQueued.data);
+// Nothing waiting is thrown away because of a busy week: a WhatsApp message keeps its place in the queue.
+const oldQueued = await sb.from("messages").select("id, lead_id").eq("direction", "out").limit(1);
+check("there is an outbound message to age for the queue checks", !!oldQueued.data?.[0], oldQueued.data);
 await sb.from("messages").update({ status: "queued", is_manual: true, scheduled_for: new Date(Date.now() - 2.5 * 86400_000).toISOString() }).eq("id", oldQueued.data![0].id);
-await sb.from("settings").upsert({ key: "last_queue_warning", value: "1970-01-01" });
-const warn = await app("run_job", { job: "maintenance" });
-check("the owner is warned before a waiting chat message is dropped", (warn.body?.queue_warning?.aging ?? 0) >= 1, warn.body?.queue_warning ?? warn.body);
+{
+  const old = new Date(Date.now() - 9 * 86400_000).toISOString();
+  const waOld = await sb.from("messages").insert({ lead_id: oldQueued.data![0].lead_id, channel: "whatsapp", direction: "out", status: "queued", is_manual: true, body: "old", scheduled_for: old }).select("id").single();
+  await app("run_job", { job: "maintenance" });
+  const waStill = await sb.from("messages").select("status").eq("id", waOld.data!.id).single();
+  check("a WhatsApp message that waited 9 days is still in the queue, not dropped", waStill.data?.status === "queued", waStill.data);
+  await sb.from("messages").update({ status: "cancelled" }).eq("id", waOld.data!.id);
+}
 
 // A paused channel's messages must wait for it, not expire and skip the store to a follow-up.
 const aged = await sb.from("messages").select("id, channel").eq("id", oldQueued.data![0].id).single();
@@ -680,6 +685,49 @@ section("Follow-ups (two tracks, separate limits, nudges) and the replies view")
   const s2 = await app("run_job", { job: "schedule" });
   check("a waiting answer gets one reminder, not one every run", (s1.body?.reminders?.reminded ?? 0) >= 1 && s2.body?.reminders?.reminded === 0, { first: s1.body?.reminders, second: s2.body?.reminders });
   await sb.from("drafts").update({ status: "skipped" }).eq("id", d.data!.id);
+}
+
+// ---------------------------------------------------------------------------
+section("Bounces: read once, and one refusal doesn't stop the mailbox");
+{
+  await app("import_leads", { rows: [{ store_name: "Refusing Jewels", city: "Jaipur", region: "india", email: "owner@refusing.example.in" }] });
+  const rl = await sb.from("leads").select("id").eq("store_name", "Refusing Jewels").single();
+  const mk = (h: number) => ({ lead_id: rl.data!.id, channel: "email", direction: "out", status: "sent", to_address: "owner@refusing.example.in", sender_id: sender.data!.id, body: "x", sent_at: new Date(Date.now() - h * 3600_000).toISOString() });
+  await sb.from("messages").insert([mk(80), mk(2)]);
+  await sb.from("senders").update({ paused: false, pause_reason: null }).eq("id", sender.data!.id);
+  const report = (id: string, subject: string, text: string) => ({ externalId: id, threadKey: null, rfcMessageId: `<${id}@x>`, inReplyTo: null, fromEmail: "postmaster@outlook.example", fromName: "Postmaster", subject, text, receivedAt: new Date().toISOString(), to: "raghav@trysutra.example", isReport: true });
+  const refusal = report("ndr-1", "Undeliverable: Hello", "Your message couldn't be delivered.\nFinal-Recipient: rfc822;owner@refusing.example.in\nAction: failed\nStatus: 5.0.350\nReported error: 550 5.0.350 Remote server returned an error -> 550 5.7.1 Message rejected by recipient policy\nThe error might tell you what went wrong and how to fix it. For example, if it says the message was blocked or determined to be spam, try again.");
+  for (const mails of [[refusal], [refusal], [report("ndr-2", "Delivered: Hello", "Final-Recipient: rfc822;owner@refusing.example.in\nAction: delivered\nStatus: 2.0.0")]]) {
+    await sb.from("settings").upsert({ key: "mock_inbox", value: mails });
+    await app("run_job", { job: "poll-inbox" });
+  }
+  const after = await sb.from("messages").select("status").eq("lead_id", rl.data!.id);
+  const box = await sb.from("senders").select("paused").eq("id", sender.data!.id).single();
+  check("the same report read twice marks one email, and a 'delivered' notice none", after.data?.filter((m) => m.status === "bounced").length === 1 && after.data?.every((m) => m.status !== "received"), after.data);
+  check("one store's refusal doesn't stop the mailbox", box.data?.paused === false, box.data);
+}
+
+// ---------------------------------------------------------------------------
+section("Command view: live counters, today's plan, forecast");
+{
+  const lc = await sb.rpc("live_counts");
+  check("the live counters load for the owner", !lc.error && typeof lc.data?.replies_today === "number" && lc.data.replies_today >= 1, lc.error ?? lc.data);
+  const plan = await tool("todays_plan");
+  const d = plan.data;
+  check("today's plan lists alerts, who is next and 14 days ahead",
+    !plan.isError && Array.isArray(d?.alerts) && Array.isArray(d?.email?.next) && Array.isArray(d?.whatsapp?.next) && d?.forecast?.length === 14 && typeof d?.summary === "string", plan.text?.slice(0, 600));
+  await sb.from("senders").update({ paused: true, pause_reason: "test pause" }).eq("id", sender.data!.id);
+  const stopped = await app("plan_overview");
+  check("a paused mailbox is the first thing the plan says, and no email is promised",
+    stopped.body?.alerts?.[0]?.level === "bad" && stopped.body.alerts.some((a: any) => /test pause/.test(a.body)) && stopped.body.email.paused === true &&
+    stopped.body.email.next_send_at === null && stopped.body.forecast.every((x: any) => x.email_new === 0 && x.email_followup === 0), stopped.body?.alerts);
+  await sb.from("senders").update({ paused: false, pause_reason: null }).eq("id", sender.data!.id);
+  const run = await app("run_job", { job: "schedule" });
+  const run2 = await app("run_job", { job: "schedule" });
+  check("the watchdog runs with the scheduler and never repeats itself", Array.isArray(run.body?.watch?.told) && run2.body?.watch?.told?.length === 0, { first: run.body?.watch, second: run2.body?.watch });
+  const anon = await fetch(`${BASE}/rest/v1/rpc/live_counts`, { method: "POST", headers: { apikey: keys.anonKey, Authorization: `Bearer ${keys.anonKey}`, "Content-Type": "application/json" }, body: "{}" });
+  check("the counters are closed to anyone not signed in", anon.status === 401 || anon.status === 403 || anon.status === 404, anon.status);
+  await anon.body?.cancel();
 }
 
 const revoke = await app("revoke_agent_key");

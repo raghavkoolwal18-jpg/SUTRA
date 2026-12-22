@@ -1,14 +1,15 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Bell, ChevronRight, Megaphone, Sparkles, Store as StoreIcon } from "lucide-react";
 import { q, supabase } from "../lib/supabase";
 import { useStatus } from "../lib/hooks";
-import { CHANNEL_LABEL, num, pct } from "../lib/format";
+import { CHANNEL_LABEL, errorText, num, pct } from "../lib/format";
 import { currentSubscription, pushSupported } from "../lib/push";
 import { Page, PageHeader } from "../components/Layout";
 import { OperatorStatus, type OperatorInfo } from "../components/operator";
-import { Badge, Card, CardHeader, ChannelIcon, Loading, Progress, Segmented, Stat, cx } from "../components/ui";
+import { PlanTop } from "../components/plan";
+import { Badge, Button, Card, CardHeader, ChannelIcon, Empty, Loading, Progress, Segmented, Stat, cx } from "../components/ui";
 
 // deno-lint-ignore no-explicit-any
 type Any = any;
@@ -21,24 +22,20 @@ export default function Dashboard() {
     queryKey: ["dashboard", range],
     queryFn: () => q<Any>(supabase.rpc("dashboard_stats", { p_range: range })),
     refetchInterval: 60_000,
+    placeholderData: keepPreviousData,
   });
   const status = useStatus();
   const push = useQuery({ queryKey: ["push-sub"], queryFn: async () => !!(await currentSubscription()) });
   const s = stats.data;
 
-  const todayTotal = s ? s.today.email + s.today.whatsapp + s.today.instagram : 0;
-  const target = s?.cards.daily_touch_target ?? 500;
   const checklist = (status.data?.checklist ?? []) as { done: boolean }[];
   const setupLeft = checklist.filter((c) => !c.done).length;
 
   return (
     <>
-      <PageHeader title="Today" sub={new Date().toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long" })}
-        right={<Segmented<Range> value={range} onChange={setRange} className="hidden sm:flex" options={[
-          { value: "today", label: "Today" }, { value: "7d", label: "7 days" }, { value: "30d", label: "30 days" }, { value: "all", label: "All" }]} />} />
+      <PageHeader title="Today" sub={new Date().toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long" })} />
       <Page className="space-y-4">
-        <Segmented<Range> value={range} onChange={setRange} className="sm:hidden" options={[
-          { value: "today", label: "Today" }, { value: "7d", label: "7 days" }, { value: "30d", label: "30 days" }, { value: "all", label: "All" }]} />
+        <PlanTop />
 
         {setupLeft > 0 && (
           <Card className="flex items-center gap-3 border-gold/50 bg-gold-soft/60 p-4 cursor-pointer" onClick={() => nav("/settings")}>
@@ -61,35 +58,22 @@ export default function Dashboard() {
           </button>
         )}
 
-        {!s ? <Loading /> : (
-          <>
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-3">
+          <h2 className="text-lg font-semibold">Results</h2>
+          <Segmented<Range> value={range} onChange={setRange} className="w-full sm:w-auto" options={[
+            { value: "today", label: "Today" }, { value: "7d", label: "7 days" }, { value: "30d", label: "30 days" }, { value: "all", label: "All" }]} />
+        </div>
+
+        {!s ? (stats.error ? <Card><Empty title="Couldn't load the results" sub={errorText(stats.error)} action={<Button onClick={() => stats.refetch()} loading={stats.isFetching}>Try again</Button>} /></Card> : <Loading />) : (
+          <div className={cx("space-y-4 transition-opacity", stats.isPlaceholderData && "opacity-60")}>
             <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-              <Card className="col-span-2 p-4">
-                <div className="flex items-baseline justify-between">
-                  <div className="text-xs text-muted">Touches today</div>
-                  <div className="text-xs text-muted">target {num(target)}</div>
-                </div>
-                <div className="mt-1 text-5xl font-semibold leading-none tracking-tight">{num(todayTotal)}</div>
-                <div className="mt-2"><Progress value={todayTotal} max={target} /></div>
-                <div className="mt-3 grid grid-cols-3 gap-2 text-xs">
-                  {(["email", "whatsapp", "instagram"] as const).filter((c) => c !== "instagram" || (status.data?.settings?.dm_daily_cap ?? 0) > 0).map((c) => (
-                    <div key={c} className="flex items-center gap-1.5">
-                      <ChannelIcon channel={c} />
-                      <span className="font-medium">{num(s.today[c])}</span>
-                      <span className="text-muted">{c === "email" ? `· ${num(s.today.queued_email)} queued` : c === "instagram" ? "DMs" : ""}</span>
-                    </div>
-                  ))}
-                </div>
-              </Card>
-              <Stat label="Waiting for you" value={num(s.cards.waiting_action)} sub={`${num(s.cards.drafts_waiting)} drafts to approve`} onClick={() => nav("/inbox")} />
-              <Stat label="Replies today" value={num(s.cards.replies_today)} sub={`${num(s.cards.replies_in_range)} in range`} onClick={() => nav("/inbox")} />
               <Stat label="Reply rate" value={pct(s.cards.replied, s.cards.contacted)} sub={`${num(s.cards.replied)} of ${num(s.cards.contacted)} contacted`} />
               <Stat label="Interested" value={pct(s.cards.positive, s.cards.contacted)} sub={`${num(s.cards.positive)} stores`} />
               <Stat label="Orders won" value={num(s.cards.orders_won)} sub="trial + full + repeat" />
               <Stat label="Sent in range" value={num(s.cards.sent_in_range)} sub={`${num(s.cards.sent_7d)} in 7 days`} />
             </div>
 
-            <div className="grid gap-4 lg:grid-cols-2">
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
               <ResearchCard r={s.research} onOpen={() => nav("/stores")} />
               <RegionCard regions={s.regions} target={s.region_target} />
             </div>
@@ -116,7 +100,7 @@ export default function Dashboard() {
               </div>
             </Card>
 
-            <div className="grid gap-4 lg:grid-cols-2">
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
               <Funnel f={s.funnel} />
               <Card>
                 <CardHeader title="Mailboxes" sub="Warm-up and today's caps" right={<button className="text-xs text-maroon" onClick={() => nav("/settings#mailboxes")}>Manage</button>} />
@@ -141,7 +125,7 @@ export default function Dashboard() {
               </Card>
             </div>
 
-            <div className="grid gap-4 lg:grid-cols-2">
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
               <Card>
                 <CardHeader title="Best segments" sub="Reply rate of stores first contacted in range" />
                 <div className="px-4 pb-4 space-y-2">
@@ -173,7 +157,7 @@ export default function Dashboard() {
               <div className="flex-1 text-sm font-medium">Campaigns</div>
               <ChevronRight className="size-4 text-muted" />
             </Card>
-          </>
+          </div>
         )}
       </Page>
     </>

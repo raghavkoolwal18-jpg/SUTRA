@@ -1,4 +1,4 @@
-// Hourly housekeeping: expire old manual queue items, unstick follow-ups, refresh WhatsApp status.
+// Hourly housekeeping: expire old Instagram DMs, unstick interrupted sends, refresh WhatsApp status.
 import { db, must } from "./db.ts";
 import { logEvent } from "./events.ts";
 import { notify } from "./notify.ts";
@@ -68,53 +68,17 @@ export async function maintenance(): Promise<Record<string, unknown>> {
   const settings = await getSettings();
   const out: Record<string, unknown> = {};
 
-  // Manual DM / WhatsApp items not sent within N days are skipped (the sequence moves on). A channel the
-  // owner paused is left alone: its messages wait for it to come back, because expiring them would
-  // advance those stores to a follow-up for a first message they never received.
-  const live = (["email", "whatsapp", "instagram"] as const).filter((c) => !settings.kill_switch && !settings.channel_paused[c]);
-  const expiry = new Date(Date.now() - settings.manual_queue_expiry_days * 86400_000).toISOString();
-  const expired = live.length
-    ? await must<{ id: string }[]>(
+  // Nothing waiting is thrown away because of a busy week. WhatsApp messages wait their turn in the queue
+  // (best-fit stores first, within the daily limits), and email follow-ups wait for a paused mailbox to be
+  // resumed: dropping them meant a store never heard from us, or heard a follow-up to a message it never
+  // got. The watchdog (plan.ts) tells the owner when either has stopped. Only Instagram DMs still expire.
+  if (!settings.kill_switch && !settings.channel_paused.instagram) {
+    const expiry = new Date(Date.now() - settings.manual_queue_expiry_days * 86400_000).toISOString();
+    const expired = await must<{ id: string }[]>(
       db().from("messages").update({ status: "cancelled", error: "Not sent in time (manual queue expired)" })
-        .eq("status", "queued").eq("is_manual", true).in("channel", live).lt("scheduled_for", expiry).select("id"),
-    )
-    : [];
-  out.manual_expired = expired.length;
-
-  // A WhatsApp message or DM only goes out when a person or Duet sends it. If nobody works the queue the
-  // message is dropped above and the store never hears the follow-up, so warn while there is still time.
-  // One warning a day, and one more if any were actually lost.
-  const warnAt = new Date(Date.now() - Math.max(1, settings.manual_queue_expiry_days - 1) * 86400_000).toISOString();
-  const aging = live.length
-    ? await must<{ id: string; channel: string }[]>(
-      db().from("messages").select("id, channel").eq("status", "queued").eq("is_manual", true).in("channel", live).lt("scheduled_for", warnAt),
-    )
-    : [];
-  const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());
-  if ((aging.length || expired.length) && settings.last_queue_warning !== today) {
-    await setSetting("last_queue_warning", today);
-    const lost = expired.length ? ` ${expired.length} ${expired.length === 1 ? "was" : "were"} dropped today because nobody sent ${expired.length === 1 ? "it" : "them"}.` : "";
-    await notify({
-      type: "auto_pause",
-      title: aging.length ? `${aging.length} message${aging.length === 1 ? "" : "s"} waiting to be sent` : "Queued messages were dropped",
-      body: `${aging.length ? `${aging.length} WhatsApp/Instagram message${aging.length === 1 ? "" : "s"} will be dropped within a day unless sent. Open Queues, or ask Duet to work the queue.` : ""}${lost}`.trim(),
-      url: "/queues",
-    });
-    out.queue_warning = { aging: aging.length, expired: expired.length };
-  }
-
-  // Follow-ups whose mailbox has been paused or disconnected for 5+ days are skipped.
-  const stuckBefore = new Date(Date.now() - 5 * 86400_000).toISOString();
-  const deadSenders = await must<{ id: string }[]>(
-    db().from("senders").select("id").or(`and(paused.eq.true,paused_at.lt.${stuckBefore}),token_status.eq.error`),
-  );
-  if (deadSenders.length) {
-    const stuck = await must<{ id: string }[]>(
-      db().from("messages").update({ status: "cancelled", error: "Mailbox unavailable for 5+ days" })
-        .eq("status", "queued").eq("channel", "email").in("sender_id", deadSenders.map((s) => s.id))
-        .lt("scheduled_for", stuckBefore).select("id"),
+        .eq("status", "queued").eq("is_manual", true).eq("channel", "instagram").lt("scheduled_for", expiry).select("id"),
     );
-    out.followups_cancelled = stuck.length;
+    out.manual_expired = expired.length;
   }
 
   // Messages stuck in "sending" (a crashed run) are marked failed rather than risk a double send.

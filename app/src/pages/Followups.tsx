@@ -42,7 +42,7 @@ export default function FollowupsPage() {
       <PageHeader title="Follow-ups" sub="Email + WhatsApp, automatic, on each store's own schedule"
         right={<Button size="sm" onClick={() => setLimits(true)} disabled={!o}><Settings2 className="size-4" />Limits</Button>} />
       <Page className="space-y-4">
-        {data.isLoading ? <Loading /> : data.error ? <Empty title="Couldn't load follow-ups" sub={errorText(data.error)} /> : o && (
+        {data.isLoading ? <Loading /> : data.error && !o ? <Empty title="Couldn't load follow-ups" sub={errorText(data.error)} /> : o && (
           <>
             {o.today.email.paused_mailboxes.length > 0 && (
               <Card className="flex gap-2 border-bad/40 bg-bad-soft/40 p-3 text-sm text-bad"><AlertTriangle className="size-4 shrink-0" />
