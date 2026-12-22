@@ -17,11 +17,11 @@ interface SenderRow {
   cold_enabled: boolean; token_status: string; next_send_at: string | null; last_polled_at: string | null;
   base_cap: number; max_cap: number; ramp_step: number; ramp_every_days: number; ramp_start_date: string | null;
   today_cap: number; new_sent_today: number; followup_sent_today: number; followup_cap_today: number; followup_cap: number | null;
-  bounces_last100: number; sends_last100: number;
+  bounces_last100: number; sends_last100: number; min_gap_minutes: number; max_gap_minutes: number;
 }
 interface Live { to_answer: number; reply_drafts: number; nudge_drafts: number; replies_today: number; wa_new: number; wa_followup: number; wa_reply: number }
 
-const SENDER_COLS = "id, email, paused, pause_reason, paused_at, domain_paused, cold_enabled, token_status, next_send_at, last_polled_at, base_cap, max_cap, ramp_step, ramp_every_days, ramp_start_date, today_cap, new_sent_today, followup_sent_today, followup_cap_today, followup_cap, bounces_last100, sends_last100";
+const SENDER_COLS = "id, email, paused, pause_reason, paused_at, domain_paused, cold_enabled, token_status, next_send_at, last_polled_at, base_cap, max_cap, ramp_step, ramp_every_days, ramp_start_date, today_cap, new_sent_today, followup_sent_today, followup_cap_today, followup_cap, bounces_last100, sends_last100, min_gap_minutes, max_gap_minutes";
 const s1 = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 /** Hour of the day in India, with minutes as a fraction. */
@@ -31,6 +31,13 @@ function istHour(now = Date.now()): number {
 }
 function istDate(now = Date.now()): string {
   return new Date(now + 5.5 * 3600_000).toISOString().slice(0, 10);
+}
+
+/** Hours a day in which some store is in its business hours: India's day, then Europe's and America's. */
+const SENDING_HOURS = 16;
+/** The most emails one mailbox's gap between sends leaves room for in a day, whatever its limits say. */
+export function mostPerDay(s: Pick<SenderRow, "min_gap_minutes" | "max_gap_minutes">): number {
+  return Math.floor((SENDING_HOURS * 60) / Math.max(1, (s.min_gap_minutes + s.max_gap_minutes) / 2));
 }
 
 /** A mailbox's new-email cap on a later day (the same ramp as sender_cap in the database). */
@@ -115,6 +122,8 @@ export async function planOverview(): Promise<Row> {
   const forecast = simulate({
     today: backlog.today, days: 14, queued: backlog.queued, due: backlog.due,
     followupDays: { email: offsets(true), whatsapp: offsets(false) },
+    total: (ch, _date, i) => ch === "whatsapp" ? Infinity
+      : sending.reduce((n, s) => n + Math.max(0, mostPerDay(s) - (i === 0 ? s.new_sent_today + s.followup_sent_today : 0)), 0),
     cap: (ch, kind, date, i) => {
       if (ch === "whatsapp") {
         if (waOff) return 0;

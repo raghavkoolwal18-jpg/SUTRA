@@ -9,6 +9,8 @@ export interface ForecastInput {
   due: { day: string; channel: string; kind: string; n: number }[];
   /** Room for a channel on a day; `index` 0 is today, where what already went is taken off. */
   cap: (channel: "email" | "whatsapp", kind: Kind, date: string, index: number) => number;
+  /** The most a channel can send in a day whatever the limits say (a mailbox's gap between emails). */
+  total?: (channel: "email" | "whatsapp", date: string, index: number) => number;
   /** Days after a store's first message on a channel that its follow-ups fall due. */
   followupDays: { email: number[]; whatsapp: number[] };
 }
@@ -48,9 +50,11 @@ export function simulate(p: ForecastInput): Forecast {
       const a = arriving.get(date);
       if (a) { wait.new += a.new; wait.followup += a.followup; }
       const sent = { new: 0, followup: 0 };
+      let room = p.total ? Math.max(0, Math.floor(p.total(ch, date, i))) : Infinity;
       for (const k of ["followup", "new"] as const) {
-        sent[k] = Math.min(wait[k], Math.max(0, Math.floor(p.cap(ch, k, date, i))));
+        sent[k] = Math.min(wait[k], room, Math.max(0, Math.floor(p.cap(ch, k, date, i))));
         wait[k] -= sent[k];
+        room -= sent[k];
       }
       for (const after of p.followupDays[ch]) add(addDays(date, after), "followup", sent.new);
       if (i < p.days) rows.push(sent);

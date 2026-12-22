@@ -1,12 +1,16 @@
 // Local test only: the forecast arithmetic and the alerts. Run: deno run -A dev/plan-test.ts
 import { simulate } from "../supabase/functions/_shared/forecast.ts";
-import { buildAlerts, capOn } from "../supabase/functions/_shared/plan.ts";
+import { buildAlerts, capOn, mostPerDay } from "../supabase/functions/_shared/plan.ts";
 import { DEFAULT_SETTINGS } from "../supabase/functions/_shared/settings.ts";
 let bad = 0;
 const check = (n: string, ok: unknown, x?: unknown) => { console.log(`  ${ok ? "ok  " : "FAIL"} ${n}`, ok ? "" : JSON.stringify(x)); if (!ok) bad++; };
 
 const ramp = { base_cap: 5, max_cap: 30, ramp_step: 5, ramp_every_days: 7, ramp_start_date: "2026-12-16" };
 check("the ramp matches the plan: 5, then 10 from 23 Dec, 30 from 20 Jan", capOn(ramp, "2026-12-22") === 5 && capOn(ramp, "2026-12-23") === 10 && capOn(ramp, "2027-01-20") === 30 && capOn(ramp, "2027-06-01") === 30);
+
+check("a 30-35 minute gap leaves room for 29 emails a day", mostPerDay({ min_gap_minutes: 30, max_gap_minutes: 35 }) === 29);
+const g = simulate({ today: "2026-12-22", days: 14, queued: [{ channel: "email", kind: "new", n: 100 }, { channel: "email", kind: "followup", n: 20 }], due: [], followupDays: { email: [], whatsapp: [] }, cap: () => 30, total: () => 29 });
+check("follow-ups go first and new emails use whatever room is left", g.days[0].email_followup === 20 && g.days[0].email_new === 9 && g.days[1].email_new === 29, g.days.slice(0, 2));
 
 const f = simulate({ today: "2026-12-22", days: 14, queued: [{ channel: "whatsapp", kind: "new", n: 60 }], due: [{ day: "2026-12-27", channel: "whatsapp", kind: "new", n: 30 }],
   followupDays: { email: [3, 9, 14], whatsapp: [6] }, cap: (ch, k) => (ch === "email" ? 0 : k === "new" ? 25 : 15) });
