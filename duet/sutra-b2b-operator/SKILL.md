@@ -137,6 +137,9 @@ replies are picked up from the mailbox by themselves; WhatsApp replies reach the
 
 1. On WhatsApp, `log_received_message` with their exact text (stops their follow-ups, drafts the answer,
    alerts Raghav). Then `classify_reply` with a one-line `summary`.
+   **An automatic greeting is not a reply** ("Thank you for contacting us", "Welcome to ...", away messages,
+   a menu): log it too; the app sorts most of them as `auto_reply` and the store's follow-ups carry on. If one
+   slips through as a real reply, `classify_reply` it as `auto_reply` and its follow-ups start again.
 2. If they asked something specific (MOQ, shipping, a design), rewrite the draft with `create_reply_draft`
    so it answers them; the line sheet stays attached. A plain "ok / yes / send it" keeps the standard text.
    Never make up prices, MOQ or delivery dates.

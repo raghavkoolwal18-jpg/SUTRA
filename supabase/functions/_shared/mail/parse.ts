@@ -18,6 +18,17 @@ export function isAutoReply(mail: Pick<InboundMail, "subject" | "text" | "header
   return false;
 }
 
+/**
+ * A shop's automatic chat greeting or away message. Careful on purpose: anything that also asks for
+ * something (send, price, pictures...) is left for a person to read.
+ */
+export function isChatGreeting(text: string): boolean {
+  const t = text.toLowerCase().replace(/\s+/g, " ").trim();
+  if (/\b(send|share|price|prices|rate|rates|catalog(ue)?|pdf|pics?|photos?|images?|samples?|moq|interested|wholesale|line ?sheet|bhej\w*|kitna|kitne)\b/.test(t)) return false;
+  return /\b(thank(s| you) for (contacting|reaching out|messaging|your message|getting in touch|connecting|writing to)|(we|our team) (will|shall) (get back|respond|reply|revert|contact)|we('ll| will) be (back|with you)|currently (closed|away|unavailable)|outside (of )?(our )?(business|working|office) hours|this is an automated|auto(mated|matic)? (reply|response|message))\b/.test(t) ||
+    /(seja bem[- ]vind|obrigad[oa] (pelo|por) (contato|entrar em contato)|fora do (nosso )?hor[aá]rio|gracias por (contactar|comunicar)|merci de (nous|votre))/.test(t);
+}
+
 const BOUNCE_FROM = /^(mailer-daemon|postmaster|mail-daemon|microsoftexchange[0-9a-f]+)@/i;
 const BOUNCE_SUBJECT = /(undeliver|delivery status notification|delivery (has )?fail|returned mail|failure notice|mail delivery (failed|subsystem)|non-?delivery|could not be delivered|message not delivered|address not found)/i;
 

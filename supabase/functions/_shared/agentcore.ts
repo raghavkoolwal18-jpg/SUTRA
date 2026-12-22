@@ -11,6 +11,7 @@ import { notify } from "./notify.ts";
 import { operatorView } from "./operator.ts";
 import { sendDraft } from "./send.ts";
 import { draftAnswer, tellOwnerAboutReply } from "./replydraft.ts";
+import { isChatGreeting } from "./mail/parse.ts";
 import { driveFileId, HAS_LINE_SHEET } from "./linesheet.ts";
 import { getSettings, setSetting } from "./settings.ts";
 import { tierLimit, windowOpenUntil } from "./whatsapp.ts";
@@ -337,8 +338,13 @@ export async function logReply(p: { lead_id: string; channel: string; body: stri
   if (dup) return { ...dup, duplicate: true };
   const row = await must<Row>(db().from("messages").insert({
     lead_id: leadId, channel, direction: "in", status: "received", received_at: at.toISOString(), actor, body, is_manual: true,
-  }).select("id, lead_id, status, thread_id").single());
+    // A shop's automatic greeting isn't a reply: its follow-ups carry on and nothing is drafted.
+    classification: isChatGreeting(body) ? "auto_reply" : null,
+  }).select("id, lead_id, status, thread_id, classification").single());
   await logEvent("reply_logged", actor, { channel, message_id: row.id }, leadId);
+  if (row.classification === "auto_reply") {
+    return { ...row, note: "Automatic greeting: follow-ups carry on and no answer is drafted. If a person wrote it, call classify_reply with the right category." };
+  }
   // Draft the answer (with the line sheet) and tell the owner on his phone, as for an email reply.
   const info = await maybe<{ store_name: string; country: string | null }>(db().from("leads").select("store_name, country").eq("id", leadId).maybeSingle());
   let drafted: { id: string; attach: boolean } | null = null;

@@ -708,6 +708,50 @@ section("Bounces: read once, and one refusal doesn't stop the mailbox");
 }
 
 // ---------------------------------------------------------------------------
+section("Automatic greetings are not replies");
+{
+  const gc = await sb.from("campaigns").insert({ name: "Greeting test", status: "running", created_by: "owner" }).select("id").single();
+  await sb.from("sequence_steps").insert([
+    { campaign_id: gc.data!.id, step_no: 1, channel: "whatsapp", day_offset: 0, body_template: "Intro" },
+    { campaign_id: gc.data!.id, step_no: 2, channel: "whatsapp", day_offset: 6, body_template: "Follow-up" },
+  ]);
+  const start = async (name: string, phone: string) => {
+    await app("import_leads", { rows: [{ store_name: name, city: "Jaipur", region: "india", phone }] });
+    const l = (await sb.from("leads").select("id").eq("store_name", name).single()).data!.id as string;
+    await sb.from("leads").update({ whatsapp_ok: true, published_whatsapp: true }).eq("id", l);
+    await sb.rpc("enroll_leads", { p_campaign_id: gc.data!.id, p_lead_ids: [l] });
+    await app("run_job", { job: "schedule" });
+    return l;
+  };
+  const state = async (l: string) => ({
+    enr: (await sb.from("enrollments").select("status, chat_step").eq("lead_id", l).single()).data,
+    queued: (await sb.from("messages").select("id").eq("lead_id", l).eq("direction", "out").eq("status", "queued")).data?.length,
+    drafts: (await sb.from("drafts").select("id").eq("lead_id", l).eq("status", "waiting")).data?.length,
+    thread: (await sb.from("threads").select("needs_action, status").eq("lead_id", l).maybeSingle()).data,
+  });
+  const a = await start("Greeting Jewels", "+919811188001");
+  await tool("log_received_message", { lead_id: a, channel: "whatsapp", body: "Thank you for contacting Greeting Jewels! Please let us know how we can help you." });
+  const a1 = await state(a);
+  check("an automatic greeting stops nothing and drafts nothing", a1.enr?.status === "active" && a1.queued === 1 && a1.drafts === 0 && !a1.thread?.needs_action, a1);
+  await tool("log_received_message", { lead_id: a, channel: "whatsapp", body: "Yes please send pics" });
+  await tool("log_received_message", { lead_id: a, channel: "whatsapp", body: "Our team will get back to you shortly." });
+  const a2 = await state(a);
+  check("a real reply stops the sequence, and a later greeting doesn't hide it", a2.enr?.status === "replied" && a2.queued === 0 && a2.drafts === 1 && a2.thread?.needs_action === true, a2);
+
+  const b = await start("Odd Greeting Jewels", "+919811188002");
+  const odd = await tool("log_received_message", { lead_id: b, channel: "whatsapp", body: "Namaste! Odd Greeting Jewels mein aapka swagat hai" });
+  const b1 = await state(b);
+  await tool("classify_reply", { message_id: odd.data.id, classification: "auto_reply" });
+  await app("run_job", { job: "schedule" });
+  const b2 = await state(b);
+  check("sorting a missed greeting as auto_reply starts the store's messages again", b1.enr?.status === "replied" && b1.drafts === 1 && b2.enr?.status === "active" && b2.queued === 1 && b2.drafts === 0, { b1, b2 });
+  await tool("classify_reply", { message_id: odd.data.id, classification: "interested" });
+  const b3 = await state(b);
+  check("sorting it back as a real reply stops them", b3.enr?.status === "replied" && b3.queued === 0, b3);
+  await sb.from("campaigns").update({ status: "done" }).eq("id", gc.data!.id);
+}
+
+// ---------------------------------------------------------------------------
 section("Command view: live counters, today's plan, forecast");
 {
   const lc = await sb.rpc("live_counts");

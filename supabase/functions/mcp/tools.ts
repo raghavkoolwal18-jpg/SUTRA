@@ -148,7 +148,7 @@ export const TOOLS: Tool[] = [
   },
   {
     name: "classify_reply", title: "Classify a reply", annotations: WRITE,
-    description: "Set the category of an inbound message. unsubscribe = stop all contact (do-not-contact); interested = stage Interested; not_now = pause 60 days; auto_reply = out-of-office (does not stop the sequence).",
+    description: "Set the category of an inbound message. unsubscribe = stop all contact (do-not-contact); interested = stage Interested; not_now = pause 60 days; auto_reply = out-of-office or a shop's automatic greeting: its follow-ups carry on (or start again) and the drafted answer is dropped.",
     inputSchema: obj({
       message_id: { type: "string" }, classification: { type: "string", enum: [...CLASSES] },
       summary: { type: "string", description: "One short sentence: what the store wants (shown in the owner's Replies list)" },
