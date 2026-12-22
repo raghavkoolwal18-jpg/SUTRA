@@ -119,11 +119,17 @@ export async function planOverview(): Promise<Row> {
     for (let d = addDays(backlog.today, 1); d <= date && cap < ramp.max_whatsapp; d = addDays(d, 1)) if (weekday(d) === 1) cap = Math.min(ramp.max_whatsapp, cap + ramp.step);
     return cap;
   };
+  // The shorter gap the owner has booked for the warming mailboxes counts from its day.
+  const booked = settings.warmup_gap_next;
+  const gapOn = (s: SenderRow, date: string) =>
+    booked.from && date >= booked.from && s.min_gap_minutes > booked.min && settings.warmup_gap_senders.some((t) => t.sender_id === s.id)
+      ? { min_gap_minutes: booked.min, max_gap_minutes: booked.max }
+      : s;
   const forecast = simulate({
     today: backlog.today, days: 14, queued: backlog.queued, due: backlog.due,
     followupDays: { email: offsets(true), whatsapp: offsets(false) },
-    total: (ch, _date, i) => ch === "whatsapp" ? Infinity
-      : sending.reduce((n, s) => n + Math.max(0, mostPerDay(s) - (i === 0 ? s.new_sent_today + s.followup_sent_today : 0)), 0),
+    total: (ch, date, i) => ch === "whatsapp" ? Infinity
+      : sending.reduce((n, s) => n + Math.max(0, mostPerDay(gapOn(s, date)) - (i === 0 ? s.new_sent_today + s.followup_sent_today : 0)), 0),
     cap: (ch, kind, date, i) => {
       if (ch === "whatsapp") {
         if (waOff) return 0;

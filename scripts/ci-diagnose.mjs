@@ -39,6 +39,7 @@ const checks = {
   plan_backlog: `select plan_backlog(14) as v`,
   watchdog: `select created, substring(content from '"watch":\\{[^}]*\\}') as v from net._http_response where content ~ '"watch"' order by created desc limit 2`,
   bounced: `select split_part(error, ' ', 1) as kind, count(*) from messages where status = 'bounced' group by 1`,
+  gap_next: `select value from settings where key = 'warmup_gap_next'`,
   nudges: `select kind, status, count(*) from drafts group by 1, 2 order by 1, 2`,
   queued: `select channel, step_no, count(*) from messages where direction = 'out' and status = 'queued' group by 1, 2 order by 1, 2`,
   ai_state: `select value from settings where key = 'ai_state'`,

@@ -64,6 +64,21 @@ async function restoreWarmupGaps(settings: Settings): Promise<Record<string, unk
   return { tracked: tracked.length, restored: restored.length };
 }
 
+/** On its day, the warming mailboxes move to the shorter gap the owner chose. Never makes a gap wider. */
+async function applyNextGap(settings: Settings): Promise<Record<string, unknown>> {
+  const next = settings.warmup_gap_next;
+  if (!next.from || istDay().date < next.from) return { waiting_for: next.from };
+  const ids = settings.warmup_gap_senders.map((t) => t.sender_id);
+  const changed = ids.length
+    ? await must<{ id: string }[]>(
+      db().from("senders").update({ min_gap_minutes: next.min, max_gap_minutes: next.max }).in("id", ids).gt("min_gap_minutes", next.min).select("id"),
+    )
+    : [];
+  await setSetting("warmup_gap_next", { from: null, min: 0, max: 0 });
+  await logEvent("warmup_gap_shortened", "system", { senders: changed.length, min: next.min, max: next.max });
+  return { shortened: changed.length };
+}
+
 export async function maintenance(): Promise<Record<string, unknown>> {
   const settings = await getSettings();
   const out: Record<string, unknown> = {};
@@ -97,6 +112,7 @@ export async function maintenance(): Promise<Record<string, unknown>> {
     }
   }
   out.cap_ramp = await rampCaps(settings);
+  out.warmup_gap_next = await applyNextGap(settings);
   out.warmup_gap_restore = await restoreWarmupGaps(settings);
   out.suspicious_alert = await suspiciousStoresAlert();
   // Stores that replied, got our answer and went quiet: a nudge is drafted for the owner's OK.

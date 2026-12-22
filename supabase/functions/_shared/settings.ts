@@ -70,6 +70,8 @@ export interface Settings {
   cap_ramp: { enabled: boolean; step: int_; max_whatsapp: int_; max_instagram: int_; last_run: string | null };
   /** Mailboxes with a temporary wider send gap while they warm up; put back to normal once their cap climbs above base_cap. */
   warmup_gap_senders: { sender_id: string; restore_min: int_; restore_max: int_ }[];
+  /** The next, shorter gap for those mailboxes and the day (India) it starts; cleared once applied. */
+  warmup_gap_next: { from: string | null; min: int_; max: int_ };
   channel_paused_by?: Record<string, string>;
   google_sheet_id?: string;
   last_suspicious_alert?: string;
@@ -139,6 +141,7 @@ export const DEFAULT_SETTINGS: Settings = {
   reply_templates: [],
   cap_ramp: { enabled: true, step: 5, max_whatsapp: 30, max_instagram: 30, last_run: null },
   warmup_gap_senders: [],
+  warmup_gap_next: { from: null, min: 0, max: 0 },
 };
 
 function isObject(v: unknown): v is Record<string, unknown> {

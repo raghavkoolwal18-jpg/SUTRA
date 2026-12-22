@@ -313,6 +313,15 @@ const midRamp = await app("run_job", { job: "maintenance" });
 const gapMid = await sb.from("senders").select("min_gap_minutes").eq("id", sender.data!.id).single();
 check("the gap stays wide after the first ramp step", midRamp.status === 200 && gapMid.data?.min_gap_minutes === 30, gapMid.data);
 check("the widened gap is kept while the mailbox is still on its starting cap", stillWarm.status === 200 && gapDuring.data?.min_gap_minutes === 30, gapDuring.data);
+// The owner's shorter gap starts on its day, not before, and only once.
+await sb.from("settings").upsert({ key: "warmup_gap_next", value: { from: "2099-01-01", min: 15, max: 20 } });
+await app("run_job", { job: "maintenance" });
+const gapEarly = await sb.from("senders").select("min_gap_minutes").eq("id", sender.data!.id).single();
+await sb.from("settings").upsert({ key: "warmup_gap_next", value: { from: "2026-01-01", min: 15, max: 20 } });
+await app("run_job", { job: "maintenance" });
+const gapShort = await sb.from("senders").select("min_gap_minutes, max_gap_minutes").eq("id", sender.data!.id).single();
+const gapLeft = await sb.from("settings").select("value").eq("key", "warmup_gap_next").single();
+check("the shorter gap starts on its day, not before, and is then cleared", gapEarly.data?.min_gap_minutes === 30 && gapShort.data?.min_gap_minutes === 15 && gapShort.data?.max_gap_minutes === 20 && gapLeft.data?.value?.from === null, { early: gapEarly.data, after: gapShort.data, left: gapLeft.data });
 // Push the ramp start back far enough that today's cap has reached max_cap: warm-up over.
 await sb.from("senders").update({ ramp_start_date: new Date(Date.now() - 36 * 86400_000).toISOString().slice(0, 10) }).eq("id", sender.data!.id);
 const rampedUp = await app("run_job", { job: "maintenance" });
