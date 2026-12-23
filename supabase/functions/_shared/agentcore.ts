@@ -500,14 +500,18 @@ export async function pause(p: { scope: string; id?: string; channel?: string; r
   return { ok: true, scope: p.scope };
 }
 
-export async function resume(p: { scope: string; id?: string; channel?: string }, actor: Actor): Promise<Row> {
+export async function resume(p: { scope: string; id?: string; channel?: string; owner_approved?: boolean }, actor: Actor): Promise<Row> {
   const settings = await getSettings();
   const agentOnly = (r: unknown) => actor === "owner" || String(r ?? "").startsWith("[agent]");
   switch (p.scope) {
     case "sender": {
       const s = await maybe<{ pause_reason: string | null }>(db().from("senders").select("pause_reason").eq("id", uuid(p.id, "id")).maybeSingle());
       if (!s) throw new HttpError(404, "Mailbox not found");
-      if (!agentOnly(s.pause_reason)) throw new HttpError(403, "Only the owner can resume a mailbox the system paused");
+      if (!agentOnly(s.pause_reason)) {
+        // The owner can say yes in chat, except when a server has blocked our own address: that he checks himself.
+        if (/^Blocked by the receiving server/i.test(s.pause_reason ?? "")) throw new HttpError(403, `Only the owner can resume this one, in the app: ${s.pause_reason}`);
+        if (p.owner_approved !== true) throw new HttpError(403, `The system paused this mailbox: ${s.pause_reason ?? "no reason saved"}. Tell the owner the reason; resume only on his yes (owner_approved=true).`);
+      }
       await must(db().from("senders").update({ paused: false }).eq("id", p.id!));
       break;
     }

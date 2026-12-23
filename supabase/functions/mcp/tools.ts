@@ -2,6 +2,7 @@
 import * as core from "../_shared/agentcore.ts";
 import { CLASSES } from "../_shared/ai.ts";
 import { HttpError } from "../_shared/http.ts";
+import { editQueuedEmail, emailReport, type EmailRange, holdQueuedEmail } from "../_shared/emaildesk.ts";
 import { planOverview } from "../_shared/plan.ts";
 import { followupsOverview, repliesOverview, type ReplyRange } from "../_shared/followups.ts";
 
@@ -108,6 +109,27 @@ export const TOOLS: Tool[] = [
     description: "Start here. What needs attention now (stopped mailbox, replies waiting, WhatsApp not started), exactly who gets the next emails and WhatsApp messages in order, today's counts against the limits, a 14-day forecast, and the date by which every waiting store will have had its first message at today's limits. Do the alerts first, top to bottom, then replies, then the WhatsApp queue.",
     inputSchema: obj({}),
     run: () => planOverview(),
+  },
+  {
+    name: "email_report", title: "Everything about email", annotations: READ,
+    description: "The full email picture for today, yesterday or the last 7 days: each email sent (store, address, subject, time, first email / follow-up / answer, whether it bounced and the server's reason, or got a reply), what couldn't be sent, every email reply, the next emails in the order they go, any held back, and each mailbox's state, limits, next send time and bounces. Ends with `summary`. Use it whenever the owner asks about emails, and in the morning and evening reports.",
+    inputSchema: obj({ range: { type: "string", enum: ["today", "yesterday", "week"], description: "Default today" }, full_text: { type: "boolean", description: "Whole email texts instead of the first lines" } }),
+    run: (a) => emailReport((["today", "yesterday", "week"].includes(String(a.range)) ? a.range : "today") as EmailRange, a.full_text === true),
+  },
+  {
+    name: "edit_queued_email", title: "Change an email before it goes", annotations: WRITE,
+    description: "Change the subject or text of an email still waiting to go (message_id from email_report.next). Show the owner the new text first and call this only on his yes. Keep {sender_first_name}: it becomes his name. The footer and signature are added by the app. To drop an email use skip_queue_item.",
+    inputSchema: obj({ message_id: { type: "string" }, subject: { type: "string" }, body: { type: "string" }, owner_approved: { type: "boolean", description: "Must be true: the owner approved this exact text" } }, ["message_id", "owner_approved"]),
+    run: (a) => {
+      if (a.owner_approved !== true) throw new HttpError(400, "Show the owner the new text and get his yes first");
+      return editQueuedEmail({ message_id: String(a.message_id), subject: s(a.subject), body: s(a.body) }, "agent");
+    },
+  },
+  {
+    name: "hold_queued_email", title: "Hold an email back", annotations: WRITE,
+    description: "Hold a waiting email for some days (0 = let it go now, in its normal turn). Use when the owner asks to wait with a store.",
+    inputSchema: obj({ message_id: { type: "string" }, days: { type: "number", minimum: 0, maximum: 60 } }, ["message_id", "days"]),
+    run: (a) => holdQueuedEmail({ message_id: String(a.message_id), days: Number(a.days) }, "agent"),
   },
   {
     name: "replies_today", title: "Who replied (with answers to approve)", annotations: READ,
@@ -281,9 +303,9 @@ export const TOOLS: Tool[] = [
   },
   {
     name: "resume_sending", title: "Resume sending", annotations: WRITE,
-    description: "Undo a pause you made. System pauses (bounces, blocks, DNS) and the kill switch can only be lifted by the owner.",
-    inputSchema: obj({ scope: { type: "string", enum: ["sender", "domain", "channel", "dm_queue"] }, id: { type: "string" }, channel }, ["scope"]),
-    run: (a) => core.resume({ scope: String(a.scope), id: s(a.id), channel: s(a.channel) }, "agent"),
+    description: "Undo a pause you made. A mailbox the system paused (bounces, refusals): tell the owner the reason and resume with owner_approved=true only on his yes. A block on our own address, a DNS pause and the kill switch can only be lifted by the owner in the app.",
+    inputSchema: obj({ scope: { type: "string", enum: ["sender", "domain", "channel", "dm_queue"] }, id: { type: "string" }, channel, owner_approved: { type: "boolean", description: "The owner said yes to resuming, after hearing the reason" } }, ["scope"]),
+    run: (a) => core.resume({ scope: String(a.scope), id: s(a.id), channel: s(a.channel), owner_approved: a.owner_approved === true }, "agent"),
   },
   {
     name: "get_capacity", title: "Capacity and limits", annotations: READ,
@@ -358,7 +380,8 @@ export const TOOLS: Tool[] = [
 ];
 
 export const INSTRUCTIONS = `You are operating SUTRA's B2B Command Center. SUTRA hand-makes 925 silver heritage jewellery (Kundan, Polki, Jadau, Meenakari) in Johari Bazar, Jaipur, and sells wholesale to boutiques: about 65% India, 35% international.
-Routine: todays_plan (alerts first) → replies_today (who replied, what they want, the drafted answers, a summary at the end) → for each reply without a draft: classify_reply (with a one-line summary), then create_reply_draft → show the owner every draft and the summary, and ask → only after he approves that exact text, send_approved_draft. followups_today shows today's follow-ups (email + WhatsApp, counted apart from new messages) and nudges drafted for stores that replied and went quiet: those also go only on his yes. Then get_queue(channel="instagram"): send each DM by hand from @sutra.jewelry in your browser and call log_sent_message right after each one. When a store replies on WhatsApp or Instagram, call log_received_message with its text: that stops its follow-ups, drafts the standard line-sheet answer and alerts the owner's phone. Drafts with created_by "auto" are that standard answer: if the store asked something specific, rewrite it with create_reply_draft (the line sheet stays attached).
+Email is yours to watch and report as closely as WhatsApp: email_report (every email sent, bounced, answered, and next), edit_queued_email, hold_queued_email, skip_queue_item.
+Routine: todays_plan (alerts first) → email_report → replies_today (who replied, what they want, the drafted answers, a summary at the end) → for each reply without a draft: classify_reply (with a one-line summary), then create_reply_draft → show the owner every draft and the summary, and ask → only after he approves that exact text, send_approved_draft. followups_today shows today's follow-ups (email + WhatsApp, counted apart from new messages) and nudges drafted for stores that replied and went quiet: those also go only on his yes. Then get_queue(channel="instagram"): send each DM by hand from @sutra.jewelry in your browser and call log_sent_message right after each one. When a store replies on WhatsApp or Instagram, call log_received_message with its text: that stops its follow-ups, drafts the standard line-sheet answer and alerts the owner's phone. Drafts with created_by "auto" are that standard answer: if the store asked something specific, rewrite it with create_reply_draft (the line sheet stays attached).
 Rules: never send without the owner's approval; never contact anyone marked do-not-contact; if someone says no or stop, classify_reply(unsubscribe) and stop; never invent prices, discounts or delivery dates; stay inside the daily caps the tools report; if Instagram shows any warning or limit, call pause_sending(scope="dm_queue") at once. Campaign launches are the owner's click in the app, never yours.
 Backup: when you are away (usage limit, app closed) the Command Center's own backup AI drafts replies for the owner; get_summary.operator says who is active. Drafts with created_by "ai" came from that backup: check them and improve or keep them instead of writing a second draft.
 Store research: only real jewellery retailers that sell or could sell silver (no fashion/concept stores, manufacturers, wholesalers, gold-only jewellers, imitation resellers, marketplaces). check_store_duplicates first, then save_stores with evidence URLs and legit_checks.`;

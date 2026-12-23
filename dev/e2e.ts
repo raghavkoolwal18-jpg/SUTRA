@@ -761,6 +761,34 @@ section("Automatic greetings are not replies");
 }
 
 // ---------------------------------------------------------------------------
+section("Duet knows and controls email");
+{
+  const er = await tool("email_report", { range: "week" });
+  check("the email report lists sent, bounced with the reason, replies and a summary",
+    !er.isError && er.data.sent.length >= 3 && er.data.sent.some((m: any) => m.result === "bounced" && /recipient policy/.test(m.why)) && er.data.replies.length >= 1 && /sent \(/.test(er.data.summary), er.text?.slice(0, 500));
+  const el = await sb.from("leads").select("id").eq("store_name", "Two Track Jewels").single();
+  const qm = await sb.from("messages").insert({ lead_id: el.data!.id, channel: "email", direction: "out", status: "queued", to_address: "owner@twotrack.example.in", subject: "Old", body: "Old text", scheduled_for: new Date(Date.now() - 1000).toISOString() }).select("id").single();
+  const id = qm.data!.id;
+  const no = await tool("edit_queued_email", { message_id: id, body: "New text" });
+  const holes = await tool("edit_queued_email", { message_id: id, body: "Hi {first_name}", owner_approved: true });
+  const yes = await tool("edit_queued_email", { message_id: id, subject: "New", body: "New text", owner_approved: true });
+  check("a waiting email changes only on the owner's yes, with no unfilled fields", no.isError && holes.isError && !yes.isError && yes.data.subject === "New", [no.text, holes.text, yes.text]);
+  const inNext = (await tool("email_report")).data.next.some((m: any) => m.message_id === id);
+  await tool("hold_queued_email", { message_id: id, days: 3 });
+  const later = (await tool("email_report")).data;
+  check("a held email leaves the line and shows as held", inNext && !later.next.some((m: any) => m.message_id === id) && later.held.some((m: any) => m.message_id === id), later.held);
+  await tool("skip_queue_item", { message_id: id });
+  const pausedAs = async (reason: string) => { await sb.from("senders").update({ paused: true, pause_reason: reason }).eq("id", sender.data!.id); };
+  await pausedAs("3 bounces in its last 40 emails");
+  const r0 = await tool("resume_sending", { scope: "sender", id: sender.data!.id });
+  const r1 = await tool("resume_sending", { scope: "sender", id: sender.data!.id, owner_approved: true });
+  await pausedAs("Blocked by the receiving server (5.7.1): listed at Spamhaus");
+  const r2 = await tool("resume_sending", { scope: "sender", id: sender.data!.id, owner_approved: true });
+  check("Duet resumes a paused mailbox only on the owner's yes, and never when our address is blocked", r0.isError && /3 bounces/.test(r0.text ?? "") && !r1.isError && r2.isError, [r0.text, r1.text, r2.text]);
+  await sb.from("senders").update({ paused: false, pause_reason: null }).eq("id", sender.data!.id);
+}
+
+// ---------------------------------------------------------------------------
 section("Command view: live counters, today's plan, forecast");
 {
   const lc = await sb.rpc("live_counts");

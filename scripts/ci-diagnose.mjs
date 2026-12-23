@@ -50,6 +50,17 @@ for (const [name, q] of Object.entries(checks)) {
   console.log(JSON.stringify(await sql(q), null, 1));
 }
 
+// Can a browser on the app's address reach the server? (the pre-flight every browser sends first)
+{
+  const out = [];
+  for (let i = 0; i < 5; i++) {
+    const t = Date.now();
+    const res = await fetch(`https://${ref}.supabase.co/functions/v1/app-api`, { method: "OPTIONS", headers: { Origin: "https://sutra-b2b.pages.dev", "Access-Control-Request-Method": "POST" } }).catch((e) => ({ status: String(e), headers: new Map() }));
+    out.push({ status: res.status, allowed: res.headers.get("access-control-allow-origin") === "https://sutra-b2b.pages.dev", ms: Date.now() - t });
+  }
+  console.log(`\n== browser_reach\n${JSON.stringify(out)}`);
+}
+
 // The last opening-line errors from the function logs: only the error's tail, never the store name.
 {
   const q = encodeURIComponent(`select timestamp, event_message from function_logs where event_message like '%opening line failed%' order by timestamp desc limit 5`);

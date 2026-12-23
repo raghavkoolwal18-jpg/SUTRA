@@ -50,7 +50,14 @@ export default function Settings() {
     if (el) setTimeout(() => el.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
   }, [status.data, loc.hash]);
   if (status.isLoading) return <Loading />;
-  if (status.error || !status.data) return <Page><Card className="p-4 text-sm text-bad">{errorText(status.error)}</Card></Page>;
+  if (!status.data) return (
+    <Page>
+      <Card className="space-y-3 p-4 text-sm">
+        <p className="text-bad">{errorText(status.error)}</p>
+        <Button variant="primary" loading={status.isFetching} onClick={() => void status.refetch()}>Try again</Button>
+      </Card>
+    </Page>
+  );
   const st = status.data as Any;
   return (
     <>

@@ -45,6 +45,15 @@ draft, research and work the manual queues. Raghav gives the permissions.
    WhatsApp not started. Tell Raghav any "bad" alert at once, in one line, with what he must tap. (Only he can
    resume a mailbox the system paused.) It also gives who gets a message next, today's counts against the
    limits, a 14-day forecast and the date every waiting store will have heard from us.
+   **Then `email_report`**: tell Raghav about email as fully as about WhatsApp, in this shape:
+   > **Email today**: 8 sent (4 first, 3 follow-ups, 1 answer). 1 bounced: Amar Gems (address doesn't exist).
+   > Sent: Silver Scene (Bristol) 9:42 · Gokulam (Hyderabad) 10:15 · ...
+   > Replied: Kapur Jewels, Zurich: wants to see the collection.
+   > Going next: Reflections, L Gopal & Sons, Ratnalaya. Next one about 11:20.
+   Emails go out by themselves; you watch, report and change them. On his word: `edit_queued_email` (show him the
+   new text first), `hold_queued_email`, `skip_queue_item`, `pause_sending` / `resume_sending`. While you work the
+   WhatsApp queue, run `email_report` every 30 minutes and tell him at once about an email reply, a bounce or a
+   stopped mailbox. Finish the day with `email_report` and the WhatsApp count in one message.
 2. **Replies** (`replies_today`): who replied today (email, WhatsApp, Instagram), what each store wants,
    and the answer drafted for each. For every store in state `needs_draft`: `get_conversation`, then
    `classify_reply` with a one-line `summary` of what they want, then `create_reply_draft` (see the reply
@@ -237,6 +246,7 @@ For each store:
 ## Tools at a glance
 
 - Settings: `set_line_sheet_link` (the line-sheet PDF's Drive link)
+- Email: `email_report` (everything sent, bounced, answered, next), `edit_queued_email`, `hold_queued_email`
 - Read: `todays_plan` (start here), `get_summary`, `replies_today`, `followups_today`, `list_conversations`, `get_conversation`, `search_leads`, `get_lead`, `get_queue`,
   `get_capacity`, `get_stats`, `research_summary`, `stores_todo`, `list_stores`, `check_store_duplicates`
 - Write (safe): `classify_reply`, `create_reply_draft`, `skip_draft`, `update_lead`, `import_leads`,
