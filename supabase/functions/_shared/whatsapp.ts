@@ -17,7 +17,7 @@ async function waCall(path: string, init: RequestInit = {}) {
   const s = await getSettings();
   const token = await getSecret("wa_access_token");
   if (!token) throw new WhatsAppError("WhatsApp access token is missing (Settings → WhatsApp)");
-  const res = await fetch(`https://graph.facebook.com/${s.whatsapp.graph_version || "v21.0"}/${path}`, {
+  const res = await fetch(`https://graph.facebook.com/${s.whatsapp.graph_version || "v25.0"}/${path}`, {
     ...init,
     headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", ...(init.headers ?? {}) },
   });

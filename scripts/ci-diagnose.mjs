@@ -39,6 +39,10 @@ const checks = {
   plan_backlog: `select plan_backlog(14) as v`,
   watchdog: `select created, substring(content from '"watch":\\{[^}]*\\}') as v from net._http_response where content ~ '"watch"' order by created desc limit 2`,
   bounced: `select split_part(error, ' ', 1) as kind, count(*) from messages where status = 'bounced' group by 1`,
+  bounce_codes: `select (sent_at at time zone 'Asia/Kolkata')::date as sent, step_no,
+    substring(error from '[45]\\.[0-9]+\\.[0-9]+') as code, case when error ~* 'not (exist|found)|unknown|no such|invalid|unavailable|disabled' then 'address problem'
+    when error ~* 'full|quota' then 'inbox full' when error ~* 'denied|policy|block|spam|reject' then 'refused' else 'other' end as reason
+    from messages where channel = 'email' and status = 'bounced' order by sent_at desc limit 8`,
   gap_next: `select value from settings where key = 'warmup_gap_next'`,
   nudges: `select kind, status, count(*) from drafts group by 1, 2 order by 1, 2`,
   queued: `select channel, step_no, count(*) from messages where direction = 'out' and status = 'queued' group by 1, 2 order by 1, 2`,

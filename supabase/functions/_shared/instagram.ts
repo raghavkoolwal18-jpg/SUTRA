@@ -9,7 +9,7 @@ async function igCall(path: string, init: RequestInit = {}) {
   const s = await getSettings();
   const token = await getSecret("ig_access_token");
   if (!token) throw new InstagramError("Instagram access token is missing (Settings → Instagram)");
-  const res = await fetch(`https://graph.instagram.com/${s.instagram.graph_version || "v21.0"}/${path}`, {
+  const res = await fetch(`https://graph.instagram.com/${s.instagram.graph_version || "v25.0"}/${path}`, {
     ...init,
     headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", ...(init.headers ?? {}) },
   });
