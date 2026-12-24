@@ -1,22 +1,28 @@
-import { StrictMode, useEffect, useState } from "react";
+import { StrictMode, Suspense, lazy, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter, Navigate, Route, Routes, useNavigate } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { Session } from "@supabase/supabase-js";
+import "@fontsource-variable/inter/wght.css";
+import "@fontsource-variable/cormorant-garamond/wght.css";
 import "./index.css";
+import "./lib/theme";
 import { CONFIGURED, supabase } from "./lib/supabase";
 import { Layout } from "./components/Layout";
 import { Loading, ToastProvider } from "./components/ui";
 import Login from "./pages/Login";
 import Dashboard from "./pages/Dashboard";
-import InboxPage from "./pages/Inbox";
-import RepliesPage from "./pages/Replies";
-import FollowupsPage from "./pages/Followups";
-import Queues from "./pages/Queues";
-import Leads from "./pages/Leads";
-import Campaigns, { CampaignEditor } from "./pages/Campaigns";
-import Stores from "./pages/Stores";
-import SettingsPage from "./pages/Settings";
+
+// Each page loads on its own, so the first screen opens fast.
+const InboxPage = lazy(() => import("./pages/Inbox"));
+const RepliesPage = lazy(() => import("./pages/Replies"));
+const FollowupsPage = lazy(() => import("./pages/Followups"));
+const Queues = lazy(() => import("./pages/Queues"));
+const Leads = lazy(() => import("./pages/Leads"));
+const Campaigns = lazy(() => import("./pages/Campaigns"));
+const CampaignEditor = lazy(() => import("./pages/Campaigns").then((m) => ({ default: m.CampaignEditor })));
+const Stores = lazy(() => import("./pages/Stores"));
+const SettingsPage = lazy(() => import("./pages/Settings"));
 
 const queryClient = new QueryClient({
   defaultOptions: { queries: { staleTime: 15_000, retry: 1, refetchOnWindowFocus: true } },
@@ -63,6 +69,7 @@ function App() {
   return (
     <Layout>
       <NotificationNavigator />
+      <Suspense fallback={<Loading />}>
       <Routes>
         <Route path="/" element={<Dashboard />} />
         <Route path="/replies" element={<RepliesPage />} />
@@ -76,6 +83,7 @@ function App() {
         <Route path="/settings" element={<SettingsPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
+      </Suspense>
     </Layout>
   );
 }

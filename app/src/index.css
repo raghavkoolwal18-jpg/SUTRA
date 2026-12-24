@@ -1,31 +1,102 @@
 @import "tailwindcss";
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
 
+/*
+ * SUTRA design tokens. Use these names, never raw colours, so dark mode follows by itself.
+ * Surfaces: ivory (page) < paper (card) ; sand (quiet fill) ; line (hairline).
+ * maroon = the one action colour. gold = follow-ups and targets only. ok / warn / bad = state only.
+ * bg-*, border-* use the fill colour; text-* has its own readable step in dark mode.
+ */
 @theme {
-  --color-ivory: #faf7f2;
+  --color-ivory: #f7f4f0;
   --color-paper: #ffffff;
-  --color-sand: #efe7da;
-  --color-line: #e6dccd;
-  --color-ink: #2a1a1f;
-  --color-muted: #7a6a6e;
-  --color-maroon: #6b1e2e;
-  --color-maroon-dark: #4e1421;
-  --color-maroon-soft: #f4e6e8;
-  --color-gold: #b8893b;
-  --color-gold-soft: #f6ecd8;
-  --color-ok: #2f6b3e;
-  --color-ok-soft: #e5f1e7;
-  --color-warn: #a86412;
-  --color-warn-soft: #fbefdc;
+  --color-sand: #f0eae3;
+  --color-line: #e7dfd6;
+  --color-ink: #26161b;
+  --color-muted: #75656a;
+  --color-maroon: #7a1f33;
+  --color-maroon-dark: #5c1424;
+  --color-maroon-soft: #f8e9ec;
+  --color-gold: #a97a28;
+  --color-gold-soft: #f8efdc;
+  --color-ok: #2a6c40;
+  --color-ok-soft: #e4f2e8;
+  --color-warn: #9c5a0c;
+  --color-warn-soft: #fcf0dc;
   --color-bad: #b42318;
-  --color-bad-soft: #fbe7e5;
+  --color-bad-soft: #fce9e7;
+  /* The deep garnet of the sidebar and the hero panel: the same in both themes. */
+  --color-garnet: #2b0c15;
+  --color-garnet-2: #43131f;
+  --color-garnet-line: #5a2431;
+  --color-champagne: #e6c88f;
+  --color-insta: #b8307a;
+  --text-color-maroon: var(--maroon-text);
+  --text-color-gold: var(--gold-text);
+  --text-color-ok: var(--ok-text);
+  --text-color-warn: var(--warn-text);
+  --text-color-bad: var(--bad-text);
+  --text-color-insta: var(--insta-text);
   /* Chart series, in this order. Checked for colour-blind readers on white; keep the table view beside them. */
   --color-email-new: #93283f;
   --color-email-followup: #dc7488;
   --color-wa-new: #1f7a3f;
   --color-wa-followup: #58ad68;
+  --shadow-card: 0 1px 2px rgb(43 12 21 / 0.04), 0 4px 16px -8px rgb(43 12 21 / 0.08);
+  --shadow-pop: 0 4px 12px rgb(43 12 21 / 0.08), 0 24px 56px -16px rgb(43 12 21 / 0.28);
+  --ease-out-soft: cubic-bezier(0.22, 1, 0.36, 1);
   --animate-bump: bump 1.4s ease-out;
-  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-  --font-serif: "Cormorant Garamond", "Playfair Display", Georgia, "Times New Roman", serif;
+  --animate-rise: rise 0.28s var(--ease-out-soft) both;
+  --animate-slide-in: slide-in 0.3s var(--ease-out-soft) both;
+  --animate-sheet-up: sheet-up 0.3s var(--ease-out-soft) both;
+  --animate-fade: fade 0.18s ease-out both;
+  --font-sans: "Inter Variable", "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-serif: "Cormorant Garamond Variable", "Cormorant Garamond", Georgia, "Times New Roman", serif;
+}
+
+:root {
+  color-scheme: light;
+  --maroon-text: #7a1f33;
+  --gold-text: #82590f;
+  --ok-text: #2a6c40;
+  --warn-text: #8f500a;
+  --bad-text: #b42318;
+  --insta-text: #b8307a;
+}
+[data-theme="dark"] {
+  color-scheme: dark;
+  --color-ivory: #150c0f;
+  --color-paper: #1f1418;
+  --color-sand: #2c1f24;
+  --color-line: #3a2a30;
+  --color-ink: #f4ebe6;
+  --color-muted: #b3a1a4;
+  --color-maroon: #a53550;
+  --color-maroon-dark: #8c2a42;
+  --color-maroon-soft: #3d1a24;
+  --color-gold: #c0913e;
+  --color-gold-soft: #3a2b14;
+  --color-ok: #2f8350;
+  --color-ok-soft: #16301f;
+  --color-warn: #b8701c;
+  --color-warn-soft: #3a2710;
+  --color-bad: #c4362a;
+  --color-bad-soft: #421a17;
+  --color-garnet: #1b0a10;
+  --color-garnet-2: #34101a;
+  --color-garnet-line: #4a1f2a;
+  --color-email-new: #d1506b;
+  --color-email-followup: #f0a3b1;
+  --color-wa-new: #3b9c5c;
+  --color-wa-followup: #8ad49b;
+  --shadow-card: 0 1px 0 rgb(255 255 255 / 0.03) inset;
+  --shadow-pop: 0 24px 56px -12px rgb(0 0 0 / 0.7);
+  --maroon-text: #f0a0b0;
+  --gold-text: #e3bd77;
+  --ok-text: #83cf99;
+  --warn-text: #edb162;
+  --bad-text: #ff9c91;
+  --insta-text: #f08cc0;
 }
 
 @keyframes bump {
@@ -33,6 +104,19 @@
   45% {
     background-color: var(--color-gold-soft);
     border-color: var(--color-gold);
+  }
+}
+@keyframes rise { from { opacity: 0; transform: translateY(6px); } }
+@keyframes slide-in { from { transform: translateX(32px); opacity: 0; } }
+@keyframes sheet-up { from { transform: translateY(40px); opacity: 0; } }
+@keyframes fade { from { opacity: 0; } }
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
   }
 }
 
@@ -46,10 +130,19 @@ body {
   background: var(--color-ivory);
   color: var(--color-ink);
   font-family: var(--font-sans);
+  font-feature-settings: "cv11", "ss03";
   -webkit-font-smoothing: antialiased;
   -webkit-tap-highlight-color: transparent;
   overscroll-behavior-y: none;
 }
+::selection { background: var(--color-maroon); color: #fff; }
+button, a, summary, [role="button"] { touch-action: manipulation; }
+button:not(:disabled), summary { cursor: pointer; }
+:where(a, button, summary, [tabindex]):focus-visible {
+  outline: 2px solid var(--color-maroon);
+  outline-offset: 2px;
+}
+h1, h2, h3 { text-wrap: balance; }
 
 .safe-bottom {
   padding-bottom: env(safe-area-inset-bottom);
@@ -57,6 +150,10 @@ body {
 .safe-top {
   padding-top: env(safe-area-inset-top);
 }
+
+/* A row of chips that scrolls sideways without showing a bar. */
+.no-bar { scrollbar-width: none; }
+.no-bar::-webkit-scrollbar { display: none; }
 
 .scroll-thin::-webkit-scrollbar {
   width: 6px;
