@@ -15,18 +15,15 @@ export const DEFAULT_STEPS: StepInput[] = [
   {
     step_no: 1, channel: "email", day_offset: 0, is_followup_in_thread: false,
     subject_template: "{Silver jewellery for {store}|Handmade 925 silver for {store}|Jaipur silver for {store}}",
-    body_template: `{Hi|Hello|Namaste} {first_name},
+    body_template: `Hi {first_name},
 
 {custom_line}
 
-I'm {sender_first_name} from SUTRA in Johari Bazar, Jaipur. Our karigars hand-make 925 sterling silver jewellery in Kundan, Polki, Jadau and Meenakari: the heritage look, in silver, at prices a boutique can work with.
+I'm {sender_first_name} from SUTRA in Johari Bazar, Jaipur. We make 925 silver jewellery by hand: Kundan, Polki, Jadau and Meenakari.
 
-We supply stores in India and abroad, with low minimums for a first order.
+We have 122 designs, including 27 new gemstone rings. Your wholesale price is 40% below retail on every piece.
 
-Would it help if I sent our wholesale line sheet for {store}?
-
-{Warm regards|Best regards|Thanks},
-{sender_first_name}`,
+Shall I send the line sheet for {store}?`,
   },
   {
     step_no: 2, channel: "social", day_offset: 1,
@@ -35,11 +32,7 @@ Would it help if I sent our wholesale line sheet for {store}?
   },
   {
     step_no: 3, channel: "email", day_offset: 3, is_followup_in_thread: true,
-    body_template: `{Hi|Hello} {first_name}, bringing this back to the top of your inbox.
-
-Many of our store partners start with a small mixed trial order of 20 to 30 pieces to see what sells with their customers. Shall I send the line sheet with wholesale prices?
-
-{sender_first_name}`,
+    body_template: `Hi {first_name}, just checking you saw my note about handmade silver from Jaipur. Should I send the line sheet to you, or does someone else do the buying for {store}?`,
   },
   {
     step_no: 4, channel: "social", day_offset: 6,
