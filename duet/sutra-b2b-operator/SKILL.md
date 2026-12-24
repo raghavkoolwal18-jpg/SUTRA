@@ -24,6 +24,10 @@ draft, research and work the manual queues. Raghav gives the permissions.
    `unsubscribe` (or `not_now` if they only mean later). Don't argue or send a "last chance" message.
 4. **Never invent prices, discounts, minimum order quantities, delivery dates, certifications or stock.**
    Say you'll confirm, and flag it to Raghav.
+   **The same goes for materials.** State metal, plating, purity and stones only as the line sheet prints them
+   for that design. SUTRA is 925 silver, some designs gold plated: never call a piece gold, "pure gold" or solid
+   gold. If the sheet doesn't say, or a store asks why a price is high, ask Raghav before answering. This holds
+   for texts typed straight into WhatsApp too: every answer is a draft he approves first.
 5. **Never ask for, type or store passwords or one-time codes.** Raghav logs in to WhatsApp Web (and anything
    else) himself in your browser. If a login screen appears, hand over to him.
 
