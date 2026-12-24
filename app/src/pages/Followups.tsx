@@ -1,12 +1,12 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, CalendarClock, Clock, Mail, MessageCircle, Repeat, Settings2, Sparkles, Users } from "lucide-react";
+import { ArrowRight, CalendarClock, Repeat, Settings2, Users } from "lucide-react";
 import { api } from "../lib/api";
-import { ago, CHANNEL_LABEL, dateTime, errorText, flag } from "../lib/format";
+import { addDays, ago, CHANNEL_LABEL, dateTime, errorText, flag, istToday } from "../lib/format";
 import { Page, PageHeader } from "../components/Layout";
 import { DraftEditor, type DraftLite } from "../components/drafts";
-import { Badge, Button, Card, ChannelIcon, Empty, Field, Input, Loading, Modal, Progress, Segmented, Sheet, useToast } from "../components/ui";
+import { Badge, Button, Card, ChannelIcon, cx, Empty, Field, Input, Modal, Notice, Progress, SectionTitle, Segmented, Sheet, Skeleton, SkeletonList, StoreAvatar, useToast } from "../components/ui";
 import { ThreadView } from "./Inbox";
 
 type Tab = "replied" | "today" | "next";
@@ -29,6 +29,9 @@ interface Overview {
   summary: string;
 }
 
+type Replied = Overview["replied_stores"][number];
+const istDay = (d: Date) => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(d);
+
 export default function FollowupsPage() {
   const [tab, setTab] = useState<Tab>("replied");
   const [open, setOpen] = useState<string | null>(null);
@@ -37,65 +40,38 @@ export default function FollowupsPage() {
   const data = useQuery({ queryKey: ["followups"], queryFn: () => api<Overview>("followups_overview"), refetchInterval: 60_000 });
   const refresh = () => { qc.invalidateQueries({ queryKey: ["followups"] }); qc.invalidateQueries({ queryKey: ["counts"] }); };
   const o = data.data;
+  const paused = o?.today.email.paused_mailboxes ?? [];
   return (
     <>
-      <PageHeader title="Follow-ups" sub="Email + WhatsApp, automatic, on each store's own schedule"
+      <PageHeader title="Follow-ups" sub="Second messages and quiet stores"
         right={<Button size="sm" onClick={() => setLimits(true)} disabled={!o}><Settings2 className="size-4" />Limits</Button>} />
-      <Page className="space-y-4">
-        {data.isLoading ? <Loading /> : data.error && !o ? <Empty title="Couldn't load follow-ups" sub={errorText(data.error)} /> : o && (
+      <Page className="space-y-4 lg:space-y-5">
+        {data.isLoading ? (
+          <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_320px]"><Card className="order-2 lg:order-1"><SkeletonList rows={6} /></Card><Card className="order-1 space-y-4 p-5 lg:order-2"><Skeleton className="h-5 w-1/2" /><Skeleton className="h-14" /><Skeleton className="h-14" /></Card></div>
+        ) : !o ? (
+          <Card><Empty icon={<Repeat className="size-6" />} title="Couldn't load follow-ups" sub={errorText(data.error)} action={<Button onClick={() => data.refetch()} loading={data.isFetching}>Try again</Button>} /></Card>
+        ) : (
           <>
-            {o.today.email.paused_mailboxes.length > 0 && (
-              <Card className="flex gap-2 border-bad/40 bg-bad-soft/40 p-3 text-sm text-bad"><AlertTriangle className="size-4 shrink-0" />
-                <span>Paused: {o.today.email.paused_mailboxes.map((p) => `${p.email}${p.reason ? ` (${p.reason})` : ""}`).join("; ")}. Nothing goes from it until you resume it in Settings.</span>
-              </Card>
+            {data.error && <Notice tone="warn" title="Couldn't refresh" action={<Button size="sm" onClick={() => data.refetch()}>Try again</Button>}>You see the last list that loaded.</Notice>}
+            {paused.length > 0 && (
+              <Notice tone="bad" title={paused.length === 1 ? "A mailbox is paused" : `${paused.length} mailboxes are paused`}>
+                <p className="[overflow-wrap:anywhere]">{paused.map((p) => `${p.email}${p.reason ? ` (${p.reason})` : ""}`).join("; ")}. Nothing goes from {paused.length === 1 ? "it" : "them"} until you resume in Settings.</p>
+                <Link to="/settings" className="inline-flex min-h-10 items-center font-medium text-bad underline">Open Settings</Link>
+              </Notice>
             )}
-            <div className="grid gap-3 sm:grid-cols-2">
-              <TodayCard icon={<Mail className="size-4" />} title="Email today" newSent={o.today.email.new_sent} newCap={o.today.email.new_cap}
-                fuSent={o.today.email.followup_sent} fuCap={o.today.email.followup_cap} due={o.today.email.followups_due} dueWord="waiting to go" />
-              <TodayCard icon={<MessageCircle className="size-4" />} title="WhatsApp today" newSent={o.today.whatsapp.new_sent} newCap={o.today.whatsapp.new_cap}
-                fuSent={o.today.whatsapp.followup_sent} fuCap={o.today.whatsapp.followup_cap} due={o.today.whatsapp.followups_due} dueWord="in the queue for Duet" />
+            <div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-[minmax(0,1fr)_320px] lg:items-start lg:gap-6">
+              <TodayCard o={o} className="lg:sticky lg:top-6 lg:col-start-2 lg:row-start-1" />
+              <div className="space-y-5 lg:col-start-1 lg:row-start-1">
+                <Segmented<Tab> value={tab} onChange={setTab} options={[
+                  { value: "replied", label: "Replied", count: o.replied_stores.filter((r) => r.draft?.kind === "nudge" && r.draft.status === "waiting").length || undefined },
+                  { value: "today", label: "Going out today", count: o.due_today.length || undefined },
+                  { value: "next", label: "Next 7 days" },
+                ]} />
+                {tab === "replied" && <RepliedGroups o={o} onOpen={setOpen} onDone={refresh} />}
+                {tab === "today" && <DueToday rows={o.due_today} />}
+                {tab === "next" && <NextDays o={o} />}
+              </div>
             </div>
-            <Card className="p-4 text-sm leading-relaxed"><div className="mb-1 flex items-center gap-2 font-semibold text-maroon"><Sparkles className="size-4" />Summary</div>{o.summary}</Card>
-
-            <Segmented<Tab> value={tab} onChange={setTab} options={[
-              { value: "replied", label: <span className="inline-flex items-center gap-1.5"><Users className="size-4" />Replied</span>, count: o.replied_stores.filter((r) => r.draft?.kind === "nudge" && r.draft.status === "waiting").length || undefined },
-              { value: "today", label: <span className="inline-flex items-center gap-1.5"><Repeat className="size-4" />Today</span>, count: o.due_today.length || undefined },
-              { value: "next", label: <span className="inline-flex items-center gap-1.5"><CalendarClock className="size-4" />Next 7 days</span> },
-            ]} />
-
-            {tab === "replied" && <Replied o={o} onOpen={setOpen} onDone={refresh} />}
-            {tab === "today" && (o.due_today.length ? (
-              <div className="space-y-2">
-                <p className="text-xs text-muted">These go out by themselves within today's follow-up limits. Nothing to approve.</p>
-                {o.due_today.map((m) => (
-                  <Card key={m.message_id} className="p-3">
-                    <div className="flex items-center gap-2 text-sm"><ChannelIcon channel={m.channel} className="size-4" /><span className="font-medium">{m.store}</span> {flag(m.country)}
-                      <Badge className="ml-auto">{m.what}</Badge></div>
-                    <div className="mt-1 text-xs text-muted">{m.how}</div>
-                    <div className="mt-1 line-clamp-2 text-sm text-ink/80">{m.preview}</div>
-                  </Card>
-                ))}
-              </div>
-            ) : <Empty icon={<Repeat className="size-8" />} title="No follow-ups waiting right now" sub="New ones join as each store's day comes up." />)}
-            {tab === "next" && (o.next_7_days.length ? (
-              <div className="space-y-3">
-                {Object.entries(o.next_7_days_by_day).map(([day, n]) => (
-                  <div key={day}>
-                    <div className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted">
-                      {new Date(`${day}T12:00:00+05:30`).toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short" })} · {n}
-                    </div>
-                    <div className="space-y-1.5">
-                      {o.next_7_days.filter((x) => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date(x.due_at)) === day).map((x, i) => (
-                        <Card key={`${x.lead_id}-${i}`} className="flex items-center gap-2 p-2.5 text-sm">
-                          <ChannelIcon channel={x.channel} className="size-4" /><span className="truncate">{x.store}</span> {flag(x.country)}
-                          <span className="ml-auto shrink-0 text-xs text-muted">{x.what}</span>
-                        </Card>
-                      ))}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            ) : <Empty icon={<CalendarClock className="size-8" />} title="Nothing scheduled in the next 7 days" />)}
           </>
         )}
         <Sheet open={!!open} onClose={() => setOpen(null)} title="Conversation">{open && <ThreadView threadId={open} />}</Sheet>
@@ -105,56 +81,175 @@ export default function FollowupsPage() {
   );
 }
 
-function TodayCard({ icon, title, newSent, newCap, fuSent, fuCap, due, dueWord }: { icon: React.ReactNode; title: string; newSent: number; newCap: number; fuSent: number; fuCap: number; due: number; dueWord: string }) {
+/** Today's numbers for both channels in one card: side by side on a phone, one above the other on a computer. */
+function TodayCard({ o, className }: { o: Overview; className?: string }) {
+  const { email: e, whatsapp: w } = o.today;
+  const next = Object.values(o.next_7_days_by_day).reduce((a, b) => a + b, 0);
   return (
-    <Card className="space-y-2.5 p-4">
-      <div className="flex items-center gap-2 text-sm font-semibold">{icon}{title}</div>
-      <div>
-        <div className="flex justify-between text-xs"><span>New</span><span className="text-muted">{newSent} / {newCap}</span></div>
-        <Progress value={newSent} max={Math.max(1, newCap)} tone="maroon" />
+    <Card className={className}>
+      <h2 className="px-4 pt-3.5 text-[15px] font-semibold tracking-tight lg:px-5 lg:pt-4">Sent today</h2>
+      <div className="grid grid-cols-2 divide-x divide-line py-3 lg:grid-cols-1 lg:divide-x-0 lg:divide-y lg:py-0">
+        <ChannelToday channel="email" name="Email" newSent={e.new_sent} newCap={e.new_cap} fuSent={e.followup_sent} fuCap={e.followup_cap} due={e.followups_due} dueWord="waiting to go" />
+        <ChannelToday channel="whatsapp" name="WhatsApp" newSent={w.new_sent} newCap={w.new_cap} fuSent={w.followup_sent} fuCap={w.followup_cap} due={w.followups_due} dueWord="in the queue for Duet" />
       </div>
-      <div>
-        <div className="flex justify-between text-xs"><span>Follow-ups</span><span className="text-muted">{fuSent} / {fuCap}</span></div>
-        <Progress value={fuSent} max={Math.max(1, fuCap)} tone="gold" />
-      </div>
-      {due > 0 && <div className="text-xs text-muted">{due} follow-up{due === 1 ? "" : "s"} {dueWord}</div>}
+      <p className="border-t border-line px-4 py-2.5 text-[13px] text-muted lg:px-5 lg:py-3"><span className="tabular-nums">{next || "No"}</span> follow-up{next === 1 ? "" : "s"} planned for the next 7 days</p>
     </Card>
   );
 }
 
-function Replied({ o, onOpen, onDone }: { o: Overview; onOpen: (t: string) => void; onDone: () => void }) {
-  if (!o.replied_stores.length) return <Empty icon={<Users className="size-8" />} title="No store has replied yet" />;
-  const order = (r: Overview["replied_stores"][number]) =>
-    (r.draft?.kind === "nudge" ? 0 : r.waiting_on === "us" ? 1 : r.waiting_on === "them" ? 2 : 3);
-  const rows = [...o.replied_stores].sort((a, b) => order(a) - order(b));
+function ChannelToday({ channel, name, newSent, newCap, fuSent, fuCap, due, dueWord }: { channel: string; name: string; newSent: number; newCap: number; fuSent: number; fuCap: number; due: number; dueWord: string }) {
   return (
-    <div className="space-y-3">
-      <p className="text-xs text-muted">Stores that wrote back. When we've answered and they go quiet, a nudge is drafted {o.settings.nudge_after_days} days later (at most {o.settings.nudge_max}); it goes only when you say yes.</p>
-      {rows.map((r) => (
-        <Card key={r.lead_id} className="space-y-2 p-4">
-          <div className="flex items-start justify-between gap-2">
-            <button className="text-left font-semibold hover:underline" onClick={() => r.last_in_thread && onOpen(r.last_in_thread)}>{r.store_name} {flag(r.country)}</button>
-            {r.waiting_on === "us"
-              ? <Badge tone="maroon">Waiting on you</Badge>
-              : r.waiting_on === "closed" ? <Badge tone="bad">Said no</Badge> : <Badge tone="neutral">Waiting on them</Badge>}
-          </div>
-          <div className="text-sm"><span className="text-muted">They said ({CHANNEL_LABEL[r.last_in_channel]}, {ago(r.last_in_at)}): </span>{r.last_in_summary || r.last_in_body}</div>
-          <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted">
-            {r.last_out_at && <span>Our last answer: {ago(r.last_out_at)} by {CHANNEL_LABEL[r.last_out_channel ?? ""] ?? r.last_out_channel}</span>}
-            {r.nudges_sent > 0 && <span>Nudged {r.nudges_sent}×</span>}
-            {r.waiting_on === "them" && r.nudge_due_at && !r.draft && <span className="inline-flex items-center gap-1"><Clock className="size-3" />Nudge {Date.parse(r.nudge_due_at) <= Date.now() ? "due now" : `on ${dateTime(r.nudge_due_at)}`}</span>}
-            {r.waiting_on === "them" && r.nudge_blocked && <span>No nudge: {r.nudge_blocked}</span>}
-          </div>
-          {/* Nudges are approved here; answers to what a store asked live in Replies. */}
-          {r.draft?.kind === "nudge" && <DraftEditor d={r.draft} store={r.store_name} phone={r.phone_e164} onDone={onDone} />}
-          {r.waiting_on === "us" && (
-            <Link to="/replies" className="inline-block text-xs font-medium text-maroon underline">
-              {r.draft ? "An answer is drafted: approve it in Replies" : "They're waiting for an answer: open Replies"}
-            </Link>
-          )}
-        </Card>
-      ))}
+    <div className="space-y-2.5 px-4 lg:px-5 lg:py-4">
+      <h3 className="flex items-center gap-2 text-sm font-medium"><ChannelIcon channel={channel} />{name}</h3>
+      <Meter label="New" name={`${name}, new messages`} n={newSent} cap={newCap} tone="maroon" />
+      <Meter label="Follow-ups" name={`${name}, follow-ups`} n={fuSent} cap={fuCap} tone="gold" />
+      {due > 0 && <p className="text-xs text-muted">{due} follow-up{due === 1 ? "" : "s"} {dueWord}</p>}
     </div>
+  );
+}
+
+function Meter({ label, name, n, cap, tone }: { label: string; name: string; n: number; cap: number; tone: "maroon" | "gold" }) {
+  return (
+    <div>
+      <div className="mb-1 flex items-baseline justify-between gap-2 text-[13px]"><span className="text-muted">{label}</span><span className="tabular-nums"><span className="font-semibold">{n}</span><span className="text-muted">{cap > 0 ? ` of ${cap}` : ", limit 0"}</span></span></div>
+      <Progress value={n} max={Math.max(1, cap)} tone={tone} label={name} />
+    </div>
+  );
+}
+
+function RepliedGroups({ o, onOpen, onDone }: { o: Overview; onOpen: (t: string) => void; onDone: () => void }) {
+  const all = o.replied_stores;
+  if (!all.length) return <Card><Empty icon={<Users className="size-6" />} title="No store has replied yet" sub="When a store writes back, you see here who waits for whom." /></Card>;
+  // Nudges are approved here; answers to what a store asked live in Replies.
+  const nudges = all.filter((r) => r.draft?.kind === "nudge");
+  const rest = all.filter((r) => r.draft?.kind !== "nudge");
+  const rule = `When a store goes quiet after our answer, a nudge is written ${o.settings.nudge_after_days} days later, at most ${o.settings.nudge_max} per store. It goes only when you say yes.`;
+  return (
+    <div className="space-y-7">
+      {nudges.length > 0 && (
+        <section className="space-y-3">
+          <SectionTitle sub="These stores got our answer and went quiet.">Nudges for your yes <Count n={nudges.length} /></SectionTitle>
+          <Card className="divide-y divide-line">
+            {nudges.map((r) => (
+              <div key={r.lead_id} className="pb-4">
+                <StoreRow r={r} onOpen={onOpen} />
+                <div className="px-4 sm:px-5"><DraftEditor d={r.draft!} store={r.store_name} phone={r.phone_e164} onDone={onDone} /></div>
+              </div>
+            ))}
+          </Card>
+        </section>
+      )}
+      <Group title="Waiting for you" sub="They wrote last. Answer them first." rows={rest.filter((r) => r.waiting_on === "us")} onOpen={onOpen} />
+      <Group title="Waiting for them" sub={rule} rows={rest.filter((r) => r.waiting_on === "them")} onOpen={onOpen} />
+      <Group title="Said no" sub="We don't write to them again." rows={rest.filter((r) => r.waiting_on === "closed")} onOpen={onOpen} />
+      {!rest.some((r) => r.waiting_on === "them") && <p className="text-[13px] leading-relaxed text-muted">{rule}</p>}
+    </div>
+  );
+}
+
+const Count = ({ n }: { n: number }) => <span className="ml-1 font-normal tabular-nums text-muted">{n}</span>;
+
+const FIRST = 8;
+function Group({ title, sub, rows, onOpen }: { title: string; sub: string; rows: Replied[]; onOpen: (t: string) => void }) {
+  const [all, setAll] = useState(false);
+  if (!rows.length) return null;
+  const more = rows.length > FIRST + 2;
+  return (
+    <section className="space-y-3">
+      <SectionTitle sub={sub}>{title} <Count n={rows.length} /></SectionTitle>
+      <Card className="divide-y divide-line overflow-hidden">
+        {(more && !all ? rows.slice(0, FIRST) : rows).map((r) => <StoreRow key={r.lead_id} r={r} onOpen={onOpen} />)}
+        {more && <button type="button" onClick={() => setAll(!all)} aria-expanded={all} className="flex h-12 w-full items-center justify-center text-sm font-medium text-maroon transition hover:bg-sand/50">{all ? "Show fewer" : `Show all ${rows.length}`}</button>}
+      </Card>
+    </section>
+  );
+}
+
+/** "3m" says little alone: "3m ago". A clock that is a little off must not say "in 2m" about the past. */
+function when(iso: string | null): string {
+  const t = ago(iso);
+  return t === "now" || t.startsWith("in ") ? "just now" : /^\d+[mhd]$/.test(t) ? `${t}\u00a0ago` : t;
+}
+
+/** One store: a tap on it opens the conversation. */
+function StoreRow({ r, onOpen }: { r: Replied; onOpen: (t: string) => void }) {
+  const facts = [
+    r.last_out_at && `We answered ${when(r.last_out_at)} by ${CHANNEL_LABEL[r.last_out_channel ?? ""] ?? r.last_out_channel}`,
+    r.nudges_sent > 0 && `Nudged ${r.nudges_sent === 1 ? "once" : `${r.nudges_sent} times`}`,
+    r.waiting_on === "them" && r.nudge_blocked && `No nudge: ${r.nudge_blocked}`,
+  ].filter(Boolean);
+  const nudgeAt = r.waiting_on === "them" && r.nudge_due_at && !r.draft ? r.nudge_due_at : null;
+  // Replies shows the last 7 days (India time). An older one is answered in its conversation.
+  const inReplies = r.last_in_at && istDay(new Date(r.last_in_at)) >= addDays(istToday(), -6);
+  const go = "ml-[52px] inline-flex min-h-11 items-center gap-1.5 self-start text-sm font-medium text-maroon hover:underline sm:ml-0 sm:min-h-10 sm:w-36 sm:shrink-0 sm:justify-end sm:self-center";
+  const goText = <>{r.draft ? "Check the answer" : "Answer"}<ArrowRight className="size-4" /></>;
+  return (
+    <div className={cx("flex flex-col px-4 sm:flex-row sm:gap-4 sm:px-5", r.waiting_on === "us" && r.draft?.kind !== "nudge" ? "pb-1 pt-3.5 sm:py-3.5" : "py-3.5")}>
+      <button type="button" disabled={!r.last_in_thread} onClick={() => r.last_in_thread && onOpen(r.last_in_thread)} className="group flex min-w-0 flex-1 items-start gap-3 text-left">
+        <StoreAvatar name={r.store_name} channel={r.last_in_channel} />
+        <span className="min-w-0 flex-1">
+          <span className="flex items-baseline justify-between gap-3">
+            <span className="min-w-0 text-[15px] font-semibold leading-snug [overflow-wrap:anywhere] group-enabled:group-hover:underline">{r.store_name} {flag(r.country)}</span>
+            <span className="shrink-0 text-xs text-muted">{when(r.last_in_at)}</span>
+          </span>
+          <span className="mt-0.5 line-clamp-2 text-sm text-ink/80">{r.last_in_summary || r.last_in_body}</span>
+          {(facts.length > 0 || nudgeAt) && (
+            <span className="mt-1 block text-[13px] leading-snug text-muted">
+              {facts.join(" · ")}{nudgeAt && <>{facts.length > 0 && " · "}<span className="font-medium text-gold">Nudge {Date.parse(nudgeAt) <= Date.now() ? "due now" : `on ${dateTime(nudgeAt)}`}</span></>}
+            </span>
+          )}
+        </span>
+      </button>
+      {r.waiting_on === "us" && r.draft?.kind !== "nudge" && (inReplies || !r.last_in_thread
+        ? <Link to={`/replies?range=week&store=${r.lead_id}`} aria-label={`${r.draft ? "Check the answer for" : "Answer"} ${r.store_name}`} className={go}>{goText}</Link>
+        : <button type="button" onClick={() => onOpen(r.last_in_thread!)} aria-label={`${r.draft ? "Check the answer for" : "Answer"} ${r.store_name}`} className={go}>{goText}</button>)}
+    </div>
+  );
+}
+
+function DueToday({ rows }: { rows: Overview["due_today"] }) {
+  if (!rows.length) return <Card><Empty icon={<Repeat className="size-6" />} title="No follow-ups waiting right now" sub="New ones join as each store's day comes up." /></Card>;
+  return (
+    <section className="space-y-3">
+      <SectionTitle sub="These go by themselves, within today's follow-up limits. Nothing to approve.">Going out today <Count n={rows.length} /></SectionTitle>
+      <Card className="divide-y divide-line">
+        {rows.map((m) => (
+          <div key={m.message_id} className="flex items-start gap-3 px-4 py-3.5 sm:px-5">
+            <StoreAvatar name={m.store} channel={m.channel} />
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1"><span className="min-w-0 text-[15px] font-semibold leading-snug [overflow-wrap:anywhere]">{m.store} {flag(m.country)}</span><Badge tone="gold">{m.what}</Badge></div>
+              <p className="mt-0.5 line-clamp-2 text-sm text-ink/80">{m.preview}</p>
+              <p className="mt-1 text-[13px] text-muted first-letter:uppercase">{m.how}</p>
+            </div>
+          </div>
+        ))}
+      </Card>
+    </section>
+  );
+}
+
+function NextDays({ o }: { o: Overview }) {
+  if (!o.next_7_days.length) return <Card><Empty icon={<CalendarClock className="size-6" />} title="Nothing planned for the next 7 days" sub="Follow-ups appear here after new messages go out." /></Card>;
+  return (
+    <Card className="divide-y divide-line">
+      {Object.entries(o.next_7_days_by_day).map(([day, n]) => (
+        <section key={day} className="px-4 py-4 sm:grid sm:grid-cols-[120px_minmax(0,1fr)] sm:gap-4 sm:px-5">
+          <h2 className="mb-1 flex items-baseline gap-2 sm:mb-0 sm:block sm:pt-2">
+            <span className="text-[15px] font-semibold">{new Date(`${day}T12:00:00+05:30`).toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short" })}</span>
+            <span className="text-[13px] tabular-nums text-muted sm:block">{n} follow-up{n === 1 ? "" : "s"}</span>
+          </h2>
+          <ul>
+            {o.next_7_days.filter((x) => istDay(new Date(x.due_at)) === day).map((x, i) => (
+              <li key={`${x.lead_id}-${i}`} className="flex items-center gap-3 py-2">
+                <StoreAvatar name={x.store} channel={x.channel} size="sm" />
+                <span className="min-w-0 flex-1 text-sm font-medium [overflow-wrap:anywhere]">{x.store} {flag(x.country)}</span>
+                <span className="shrink-0 text-[13px] text-muted">{x.what}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ))}
+    </Card>
   );
 }
 
@@ -182,16 +277,16 @@ function LimitsModal({ open, onClose, o, onSaved }: { open: boolean; onClose: ()
     <Modal open={open} onClose={onClose} title="Follow-up limits"
       footer={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" loading={save.isPending} onClick={() => save.mutate()}>Save</Button></>}>
       <div className="space-y-4 text-sm">
-        <p className="text-muted">Follow-ups are counted apart from new messages, so the warm-up cap is only for new emails. Answers to stores that wrote to you are never limited.</p>
+        <p className="leading-relaxed text-muted">Follow-ups are counted apart from new messages, so the warm-up limit is only for new emails. Answers to stores that wrote to you are never limited.</p>
         {o.today.email.mailboxes.map((m) => (
-          <Field key={m.id} label={<>Email follow-ups a day: {m.email}</>} hint={`Empty = same as its warm-up cap (today ${m.new_cap}).`}>
+          <Field key={m.id} label={<>Email follow-ups a day: {m.email}</>} hint={`Leave empty to use its warm-up limit (today ${m.new_cap}).`}>
             <Input type="number" min={0} max={200} value={boxes[m.id] ?? ""} placeholder={String(m.new_cap)} onChange={(e) => setBoxes({ ...boxes, [m.id]: e.target.value })} />
           </Field>
         ))}
         <Field label="WhatsApp follow-ups a day" hint={`On top of ${o.today.whatsapp.new_cap} new WhatsApp messages.`}>
           <Input type="number" min={0} max={200} value={wa} onChange={(e) => setWa(e.target.value)} />
         </Field>
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-2 items-start gap-3">
           <Field label="Nudge after (days)" hint="A store that replied and went quiet">
             <Input type="number" min={1} max={30} value={days} onChange={(e) => setDays(e.target.value)} />
           </Field>

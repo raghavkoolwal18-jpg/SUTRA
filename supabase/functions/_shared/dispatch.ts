@@ -1,4 +1,5 @@
 // The senders: one email per mailbox per gap (7–16 min), WhatsApp templates through the Cloud API.
+import { cannotTakeMail } from "./verify.ts";
 import { db, must } from "./db.ts";
 import { logEvent } from "./events.ts";
 import { pauseSender } from "./health.ts";
@@ -62,6 +63,16 @@ export async function dispatchEmail(budgetMs = 100_000): Promise<{ sent: number;
     const msg = claimed[0];
     if (!msg) {
       await db().from("senders").update({ next_send_at: new Date(Date.now() + 60_000).toISOString() }).eq("id", sender.id);
+      continue;
+    }
+
+    // Checked again right before sending: a domain with no mail server would only bounce.
+    if (msg.to_address && await cannotTakeMail(msg.to_address)) {
+      await must(db().rpc("set_email_status", { p_kind: "lead", p_id: msg.lead_id, p_status: "invalid" }));
+      await must(db().from("messages").update({ status: "failed", error: "Not sent: this store's domain has no mail server" }).eq("id", msg.id));
+      await db().from("senders").update({ next_send_at: new Date().toISOString() }).eq("id", sender.id);
+      await logEvent("email_not_sent", "system", { message_id: msg.id, reason: "no mail server" }, msg.lead_id);
+      failed++;
       continue;
     }
 

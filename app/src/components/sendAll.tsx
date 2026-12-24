@@ -3,7 +3,7 @@ import { CheckCircle2, Paperclip, Send } from "lucide-react";
 import { api } from "../lib/api";
 import { CHANNEL_LABEL, errorText, flag } from "../lib/format";
 import type { DraftLite } from "./drafts";
-import { Button, ChannelIcon, Confirm, Modal, Progress, useToast } from "./ui";
+import { Button, Confirm, Modal, Progress, StoreAvatar, useToast } from "./ui";
 
 export interface SendAllItem { store: string; country: string | null; receivedAt: string; draft: DraftLite }
 interface Run { total: number; done: number; sent: number; queued: number; failed: { store: string; error: string }[]; current: string | null }
@@ -55,7 +55,7 @@ export function SendAll({ items, loadReady, hasUnsaved, onDone }: {
     for (const x of confirmed) {
       setRun({ ...r, current: x.store });
       try {
-        if (!unchanged(x, fresh.get(x.draft.id))) throw new Error("Something changed since you opened the list. Check it again below.");
+        if (!unchanged(x, fresh.get(x.draft.id))) throw new Error("Something changed since you opened the list. Check it again on the page.");
         const res = await api<{ queued_for_hand?: boolean }>("send_draft", { draft_id: x.draft.id, body: x.draft.body, subject: x.draft.subject || undefined });
         r = res.queued_for_hand ? { ...r, queued: r.queued + 1 } : { ...r, sent: r.sent + 1 };
       } catch (e) {
@@ -74,9 +74,9 @@ export function SendAll({ items, loadReady, hasUnsaved, onDone }: {
   return (
     <>
       {items.length >= 2 && (
-        <div>
-          <Button variant="primary" size="lg" className="w-full" disabled={hasUnsaved || !!run} onClick={() => setList(items)}><Send className="size-4" />Send all {items.length} answers</Button>
-          <p className="mt-1 text-center text-xs text-muted">{hasUnsaved ? "You changed an answer below. Send or undo that one first." : "You see every message before anything goes."}</p>
+        <div className="fixed inset-x-0 bottom-[calc(60px+env(safe-area-inset-bottom))] z-30 flex items-center gap-3 border-t border-line bg-paper/95 px-4 py-2.5 backdrop-blur-md lg:static lg:z-auto lg:border-0 lg:bg-transparent lg:p-0 lg:backdrop-blur-none">
+          <p className="min-w-0 flex-1 text-[13px] leading-snug text-muted lg:text-right">{hasUnsaved ? "You changed an answer. Send it or undo it first." : <><span className="font-medium text-ink lg:hidden">{items.length} answers ready. </span>You see every message before anything goes.</>}</p>
+          <Button disabled={hasUnsaved || !!run} onClick={() => setList(items)}><Send className="size-4 text-maroon" />Send all {items.length}</Button>
         </div>
       )}
       <Confirm open={!!list} title={`Send these ${answers(list?.length ?? 0)}?`} confirmLabel={`Yes, send all ${list?.length ?? 0}`} loading={checking}
@@ -87,24 +87,31 @@ export function SendAll({ items, loadReady, hasUnsaved, onDone }: {
               {now > 0 && <>{now} go{now === 1 ? "es" : ""} out now. </>}
               {wa > 0 && <>{wa} WhatsApp answer{wa === 1 ? " goes" : "s go"} to the top of the WhatsApp queue, for Duet or you to send by hand.</>}
             </p>
-            {list?.map((x) => (
-              <div key={x.draft.id} className="rounded-xl border border-line p-3">
-                <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                  <span className="font-semibold text-ink">{x.store} {flag(x.country)}</span>
-                  <span className="inline-flex items-center gap-1 text-xs text-muted"><ChannelIcon channel={x.draft.channel} className="size-3.5" />{CHANNEL_LABEL[x.draft.channel] ?? x.draft.channel}</span>
-                </div>
-                {x.draft.channel !== "instagram" && (
-                  <div className="mt-1 flex items-center gap-1 text-xs text-muted"><Paperclip className="size-3.5" />
-                    {!x.draft.attach_line_sheet ? "No line sheet PDF" : x.draft.channel === "whatsapp" ? "Line sheet PDF: to be attached by hand in the chat" : "Line sheet PDF attached"}
+            <ul className="divide-y divide-line border-t border-line">
+              {list?.map((x) => (
+                <li key={x.draft.id} className="py-4 last:pb-0">
+                  <div className="flex items-center gap-3">
+                    <StoreAvatar name={x.store} channel={x.draft.channel} />
+                    <div className="min-w-0">
+                      <div className="font-semibold text-ink">{x.store} {flag(x.country)}</div>
+                      <div className="text-[13px] text-muted">{CHANNEL_LABEL[x.draft.channel] ?? x.draft.channel}{x.draft.channel === "whatsapp" ? ", sent by hand" : ", goes now"}</div>
+                    </div>
                   </div>
-                )}
-                {x.draft.channel === "email" && x.draft.subject && <div className="mt-2 font-medium text-ink">{x.draft.subject}</div>}
-                <div className="mt-2 whitespace-pre-wrap break-words rounded-xl bg-sand/50 p-3 text-ink">{x.draft.body}</div>
-              </div>
-            ))}
+                  <div className="mt-3 rounded-2xl rounded-br-md bg-maroon-soft px-4 py-3 text-ink">
+                    {x.draft.channel === "email" && x.draft.subject && <div className="mb-1.5 font-semibold">{x.draft.subject}</div>}
+                    <div className="whitespace-pre-wrap [overflow-wrap:anywhere]">{x.draft.body}</div>
+                  </div>
+                  {x.draft.channel !== "instagram" && (
+                    <div className="mt-2 flex items-center gap-1.5 text-[13px] text-muted"><Paperclip className="size-3.5 shrink-0" />
+                      {!x.draft.attach_line_sheet ? "No line sheet PDF" : x.draft.channel === "whatsapp" ? "Line sheet PDF: to be attached by hand in the chat" : "Line sheet PDF attached"}
+                    </div>
+                  )}
+                </li>
+              ))}
+            </ul>
           </div>
         )} />
-      <Modal open={!!run} onClose={() => { if (!running) setRun(null); }} title={running ? "Sending…" : "Done"}
+      <Modal open={!!run} onClose={() => { if (!running) setRun(null); }} title={running ? "Sending" : "Done"}
         footer={!running && <Button variant="primary" onClick={() => setRun(null)}>Close</Button>}>
         {run && (
           <div className="space-y-3 text-sm" role="status">

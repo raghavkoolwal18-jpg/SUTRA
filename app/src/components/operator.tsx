@@ -21,13 +21,19 @@ export interface OperatorInfo {
   reply_wait_minutes: number;
 }
 
+/** "12m ago", "just now" or a date. Never in the future: a phone's clock can be a little behind the server's. */
+export function since(iso: string): string {
+  if (new Date(iso).getTime() > Date.now() - 60_000) return "just now";
+  return ago(iso).replace(/^\d+[mhd]$/, "$& ago");
+}
+
 export function operatorSummary(op: OperatorInfo): { icon: ReactNode; title: string; sub: string; tone: "ok" | "gold" | "bad" | "neutral"; badge: string } {
   const waiting = op.replies_without_draft ? ` ${num(op.replies_without_draft)} ${op.replies_without_draft === 1 ? "reply has" : "replies have"} no draft yet.` : "";
   if (op.active === "duet") {
     return {
       icon: <Bot className="size-5" />,
       title: "Claude Duet is handling replies",
-      sub: (op.duet_last_seen ? `Last active ${ago(op.duet_last_seen)}.` : "Duet hasn't used the connector yet.") + waiting,
+      sub: (op.duet_last_seen ? `Last active ${since(op.duet_last_seen)}.` : "Duet hasn't used the connector yet.") + waiting,
       tone: "ok",
       badge: "Duet",
     };
@@ -51,23 +57,23 @@ export function operatorSummary(op: OperatorInfo): { icon: ReactNode; title: str
 }
 
 const TONE: Record<string, string> = {
-  ok: "border-ok/30 bg-ok-soft/60 text-ok",
-  gold: "border-gold/40 bg-gold-soft/70 text-gold",
-  bad: "border-bad/30 bg-bad-soft/70 text-bad",
-  neutral: "border-line bg-sand/50 text-ink/70",
+  ok: "bg-ok-soft text-ok",
+  gold: "bg-gold-soft text-gold",
+  bad: "bg-bad-soft text-bad",
+  neutral: "bg-sand text-ink/70",
 };
 
-/** The status box: who is active, why, and the backup AI's problem if it has one. */
+/** Who is active, why, and the backup AI's problem if it has one. A plain row: the card around it is the page's. */
 export function OperatorStatus({ op, className, right }: { op: OperatorInfo; className?: string; right?: ReactNode }) {
   const s = operatorSummary(op);
   return (
-    <div className={cx("flex items-start gap-3 rounded-xl border p-3", TONE[s.tone], className)}>
-      <div className="mt-0.5 shrink-0">{s.icon}</div>
-      <div className="min-w-0 flex-1 text-sm text-ink">
-        <div className="font-semibold">{s.title}</div>
-        <p className="mt-0.5 text-xs leading-relaxed text-ink/75">{s.sub}</p>
+    <div className={cx("flex items-start gap-3", className)}>
+      <span className={cx("flex size-10 shrink-0 items-center justify-center rounded-xl", TONE[s.tone])}>{s.icon}</span>
+      <div className="min-w-0 flex-1">
+        <div className="text-[15px] font-medium leading-snug">{s.title}</div>
+        <p className="mt-0.5 text-[13px] leading-relaxed text-muted">{s.sub}</p>
         {op.backup_error && (
-          <p className="mt-1.5 text-xs leading-relaxed text-bad">
+          <p className="mt-1 text-[13px] leading-relaxed text-bad">
             Free backup AI is resting: {op.backup_error}
             {op.backup_retry_at ? ` It starts again at ${dateTime(op.backup_retry_at)}, or as soon as you save a new key.` : ""}
           </p>

@@ -789,6 +789,42 @@ section("Duet knows and controls email");
 }
 
 // ---------------------------------------------------------------------------
+section("Emails that would hurt us never leave");
+{
+  const mk = async (name: string, email: string) =>
+    (await sb.from("leads").insert({ store_name: name, region: "india", country: "India", email }).select("id").single()).data!.id as string;
+  const put = async (lead: string, to: string, kind: string, body: string) =>
+    (await sb.from("messages").insert({ lead_id: lead, channel: "email", direction: "out", status: "queued", kind, to_address: to, subject: "Hello", body, scheduled_for: new Date(Date.now() - 60_000).toISOString() }).select("id").single()).data!.id as string;
+  const one = async (id: string) => (await sb.from("messages").select("status, error").eq("id", id).single()).data!;
+  const cap = (await sb.from("senders").select("followup_cap").eq("id", sender.data!.id).single()).data!.followup_cap;
+  const turn = async () => {
+    await sb.from("senders").update({ next_send_at: new Date(Date.now() - 1000).toISOString(), followup_cap: 200 }).eq("id", sender.data!.id);
+    await app("run_job", { job: "tick" });
+  };
+  const a = await mk("Overtaken Jewels", "owner@overtaken.example.in");
+  const b = await mk("No Mail Server Jewels", "owner@nomx.example.in");
+  await app("run_job", { job: "verify-emails" });
+  const was = (await sb.from("messages").select("id").eq("channel", "email").eq("status", "queued")).data!.map((m: any) => m.id);
+  await sb.from("messages").update({ status: "cancelled" }).in("id", was);
+  // The first email is held back, its follow-up is due.
+  const first = await put(a, "owner@overtaken.example.in", "new", "First");
+  await sb.from("messages").update({ scheduled_for: new Date(Date.now() + 86400_000).toISOString() }).eq("id", first);
+  const second = await put(a, "owner@overtaken.example.in", "followup", "Second");
+  await turn();
+  const early = await one(second);
+  await sb.from("messages").update({ status: "cancelled" }).eq("id", first);
+  await turn();
+  const late = await one(second);
+  check("a follow-up waits until the first email has gone", early.status === "queued" && late.status === "sent", { early, late });
+  const dead = await put(b, "owner@nomx.example.in", "followup", "Hello");
+  await turn();
+  const row = await one(dead);
+  const lead = (await sb.from("leads").select("email_status").eq("id", b).single()).data!;
+  check("a store whose domain has no mail server is skipped, not bounced", row.status === "failed" && /no mail server/.test(row.error ?? "") && lead.email_status === "invalid", { row, lead });
+  await sb.from("senders").update({ followup_cap: cap }).eq("id", sender.data!.id);
+}
+
+// ---------------------------------------------------------------------------
 section("Command view: live counters, today's plan, forecast");
 {
   const lc = await sb.rpc("live_counts");

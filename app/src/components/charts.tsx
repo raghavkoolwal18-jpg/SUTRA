@@ -37,7 +37,7 @@ export function DailyBars({ data, valueLabel, targetLabel = "Target" }: { data: 
   return (
     <div>
       <div className="mb-2 flex justify-end">
-        <button type="button" onClick={() => setTable(!table)} className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs text-muted hover:bg-sand/70">
+        <button type="button" aria-pressed={table} onClick={() => setTable(!table)} className="inline-flex items-center gap-1.5 rounded-lg px-2.5 h-10 lg:h-8 text-[13px] text-muted transition hover:bg-sand hover:text-ink">
           <Table2 className="size-3.5" />{table ? "Chart" : "Table"}
         </button>
       </div>
@@ -63,13 +63,13 @@ export function DailyBars({ data, valueLabel, targetLabel = "Target" }: { data: 
       ) : (
         <div className="flex gap-2">
           {/* y-axis ticks */}
-          <div className="relative h-36 w-6 shrink-0 text-right text-[10px] tabular-nums text-muted">
+          <div className="relative h-44 w-6 shrink-0 text-right text-[11px] tabular-nums text-muted">
             {ticks.map((t) => (
               <span key={t} className="absolute right-0" style={{ bottom: `${(100 * t) / top}%`, transform: "translateY(50%)" }}>{t}</span>
             ))}
           </div>
           <div className="min-w-0 flex-1">
-            <div className="relative h-36">
+            <div className="relative h-44">
               {/* hairline gridlines, solid and recessive */}
               {ticks.map((t) => <div key={t} className="pointer-events-none absolute inset-x-0 h-px bg-line" style={{ bottom: `${(100 * t) / top}%` }} />)}
               {/* columns: the whole slot is the hit target */}
@@ -82,7 +82,7 @@ export function DailyBars({ data, valueLabel, targetLabel = "Target" }: { data: 
                     onClick={() => setActive(active === i ? null : i)}
                     className="flex h-full flex-1 items-end justify-center px-[1px] outline-none focus-visible:bg-sand/50">
                     {d.value > 0 && (
-                      <div className={cx("w-full max-w-[24px] rounded-t-[4px] bg-maroon transition-opacity", active === i && "opacity-75")}
+                      <div className={cx("w-full max-w-[24px] rounded-t-[4px] bg-maroon transition-opacity", active !== null && active !== i && "opacity-45")}
                         style={{ height: `max(2px, ${(100 * d.value) / top}%)` }} />
                     )}
                   </button>
@@ -92,12 +92,12 @@ export function DailyBars({ data, valueLabel, targetLabel = "Target" }: { data: 
               {target !== null && target > 0 && (
                 <div className="pointer-events-none absolute inset-x-0 text-muted" style={{ bottom: `${(100 * target) / top}%` }}>
                   <div className="h-[1.5px] w-full" style={{ backgroundImage: "linear-gradient(to right, currentColor 6px, transparent 6px)", backgroundSize: "10px 1.5px", backgroundRepeat: "repeat-x" }} />
-                  <span className="absolute -top-4 right-0 rounded bg-paper/90 px-1 text-[10px] leading-4">{targetLabel} {target}</span>
+                  <span className="absolute -top-4 right-0 rounded bg-paper/90 px-1 text-[11px] leading-4">{targetLabel} {target}</span>
                 </div>
               )}
               {/* tooltip: value first, then the details */}
               {active !== null && data[active] && (
-                <div className={cx("pointer-events-none absolute top-0 z-10 min-w-36 rounded-xl border border-line bg-paper/95 px-3 py-2 text-xs shadow-lg",
+                <div className={cx("pointer-events-none absolute top-0 z-10 min-w-36 rounded-xl bg-paper px-3 py-2.5 text-xs shadow-pop ring-1 ring-line",
                   active < 2 ? "translate-x-0" : active > n - 3 ? "-translate-x-full" : "-translate-x-1/2")}
                   style={{ left: `${(100 * (active < 2 ? active : active > n - 3 ? active + 1 : active + 0.5)) / n}%` }}>
                   <div className="text-muted">{data[active].fullLabel}</div>
@@ -116,7 +116,7 @@ export function DailyBars({ data, valueLabel, targetLabel = "Target" }: { data: 
             {/* x-axis labels sit inside the chart box */}
             <div className="mt-1 flex">
               {data.map((d, i) => (
-                <div key={d.key} className={cx("flex-1 text-center text-[10px] tabular-nums text-muted", i === n - 1 && "font-medium text-ink")}>
+                <div key={d.key} className={cx("flex-1 text-center text-[11px] tabular-nums text-muted", i === n - 1 && "font-medium text-ink")}>
                   {i === n - 1 || i % 2 === (n - 1) % 2 ? d.label : ""}
                 </div>
               ))}
@@ -146,25 +146,25 @@ export function StackedDays({ data, series, title, totalLabel }: { data: StackDa
   return (
     <div>
       <div className="mb-3 flex items-start justify-between gap-2">
-        <ul className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted">
+        <ul className="grid grid-cols-[auto_auto] gap-x-3 gap-y-1.5 pt-1 text-xs text-ink/75 sm:gap-x-5">
           {series.map((s) => <li key={s.key} className="inline-flex items-center gap-1.5"><span className={cx("size-2.5 rounded-[3px]", s.color)} />{s.label}</li>)}
         </ul>
-        <button type="button" onClick={() => setTable(!table)} className="inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 text-xs text-muted hover:bg-sand/70">
+        <button type="button" aria-pressed={table} onClick={() => setTable(!table)} className="-mr-2 -mt-1 inline-flex shrink-0 items-center gap-1.5 rounded-lg px-2 h-10 lg:h-8 text-[13px] text-muted transition hover:bg-sand hover:text-ink">
           <Table2 className="size-3.5" />{table ? "Chart" : "Table"}
         </button>
       </div>
       {table ? (
         <div className="overflow-x-auto">
-          <table className="w-full text-sm">
-            <thead><tr className="text-left text-xs text-muted">
+          <table className="w-full text-xs sm:text-sm">
+            <thead><tr className="text-left text-[11px] tracking-tight text-muted sm:text-xs sm:tracking-normal">
               <th className="py-1 font-medium">Day</th>
-              {series.map((s) => <th key={s.key} className="py-1 pl-2 text-right align-bottom font-medium">{s.label}</th>)}
-              <th className="py-1 pl-2 text-right align-bottom font-medium">Total</th>
+              {series.map((s) => <th key={s.key} className="py-1 pl-1 text-right align-bottom sm:pl-2 font-medium">{s.label}</th>)}
+              <th className="py-1 pl-1 text-right align-bottom sm:pl-2 font-medium">Total</th>
             </tr></thead>
             <tbody className="tabular-nums">
               {data.map((d) => (
                 <tr key={d.key} className="border-t border-line">
-                  <td className="whitespace-nowrap py-1.5">{d.fullLabel}</td>
+                  <td className="whitespace-nowrap py-1.5">{d.label === "Today" ? d.label : d.fullLabel}</td>
                   {d.values.map((v, i) => <td key={series[i].key} className="py-1.5 text-right">{v}</td>)}
                   <td className="py-1.5 text-right font-medium">{total(d)}</td>
                 </tr>
@@ -174,11 +174,11 @@ export function StackedDays({ data, series, title, totalLabel }: { data: StackDa
         </div>
       ) : (
         <div className="flex gap-2" role="group" aria-label={title}>
-          <div className="relative h-36 w-7 shrink-0 text-right text-[10px] tabular-nums text-muted" aria-hidden="true">
+          <div className="relative h-44 w-7 shrink-0 text-right text-[11px] tabular-nums text-muted" aria-hidden="true">
             {ticks.map((t) => <span key={t} className="absolute right-0" style={{ bottom: `${(100 * t) / top}%`, transform: "translateY(50%)" }}>{t}</span>)}
           </div>
           <div className="min-w-0 flex-1">
-            <div className="relative h-36">
+            <div className="relative h-44">
               {ticks.map((t) => <div key={t} className="pointer-events-none absolute inset-x-0 h-px bg-line" style={{ bottom: `${(100 * t) / top}%` }} />)}
               <div className="absolute inset-0 flex items-end">
                 {data.map((d, i) => (
@@ -188,7 +188,7 @@ export function StackedDays({ data, series, title, totalLabel }: { data: StackDa
                     onFocus={() => setActive(i)} onBlur={() => setActive(null)}
                     className="flex h-full min-w-0 flex-1 items-end justify-center px-[2px] outline-none focus-visible:bg-sand/50">
                     {total(d) > 0 && (
-                      <div className={cx("flex w-full max-w-[24px] flex-col-reverse gap-[2px] overflow-hidden rounded-t-[4px] transition-opacity", active === i && "opacity-75")}
+                      <div className={cx("flex w-full max-w-[24px] flex-col-reverse gap-[2px] overflow-hidden rounded-t-[4px] transition-opacity", active !== null && active !== i && "opacity-45")}
                         style={{ height: `max(4px, ${(100 * total(d)) / top}%)` }}>
                         {series.map((s, j) => d.values[j] > 0 && <div key={s.key} className={cx("min-h-[2px]", s.color)} style={{ flex: `${d.values[j]} 1 0px` }} />)}
                       </div>
@@ -197,7 +197,7 @@ export function StackedDays({ data, series, title, totalLabel }: { data: StackDa
                 ))}
               </div>
               {hit && active !== null && (
-                <div className={cx("pointer-events-none absolute top-0 z-10 w-52 rounded-xl border border-line bg-paper/95 px-3 py-2 text-xs shadow-lg",
+                <div className={cx("pointer-events-none absolute top-0 z-10 w-52 rounded-xl bg-paper px-3 py-2.5 text-xs shadow-pop ring-1 ring-line",
                   active < n / 3 ? "translate-x-0" : active >= (2 * n) / 3 ? "-translate-x-full" : "-translate-x-1/2")}
                   style={{ left: `${(100 * (active + 0.5)) / n}%` }} aria-hidden="true">
                   <div className="text-muted">{hit.fullLabel}</div>
@@ -213,7 +213,7 @@ export function StackedDays({ data, series, title, totalLabel }: { data: StackDa
             </div>
             <div className="mt-1 flex" aria-hidden="true">
               {data.map((d, i) => (
-                <div key={d.key} className={cx("flex min-w-0 flex-1 justify-center whitespace-nowrap text-[10px] tabular-nums text-muted", i === 0 && "font-medium text-ink")}>
+                <div key={d.key} className={cx("flex min-w-0 flex-1 justify-center whitespace-nowrap text-[11px] tabular-nums text-muted", i === 0 && "font-medium text-ink")}>
                   {i % 2 === 0 ? d.label : ""}
                 </div>
               ))}

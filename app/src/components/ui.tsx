@@ -1,4 +1,5 @@
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useId, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { AlertTriangle, Check, CheckCircle2, ChevronDown, ChevronRight, Copy, Info, Loader2, Mail, MessageCircle, OctagonAlert, X, type LucideProps } from "lucide-react";
 import type { Channel } from "../lib/types";
 
@@ -105,9 +106,9 @@ export function Segmented<T extends string>({ value, onChange, options, classNam
     <div className={cx("flex gap-1 overflow-x-auto no-bar rounded-xl bg-sand p-1", className)}>
       {options.map((o) => (
         <button key={o.value} type="button" onClick={() => onChange(o.value)} aria-pressed={value === o.value}
-          className={cx("flex-1 min-w-fit rounded-lg px-2.5 py-2 text-sm font-medium transition whitespace-nowrap sm:px-3 lg:py-1.5", value === o.value ? "bg-paper shadow-card text-ink" : "text-ink/70 hover:text-ink")}>
+          className={cx("flex-1 min-w-fit rounded-lg px-2.5 py-2 text-sm font-medium transition whitespace-nowrap sm:px-3 lg:py-1.5", value === o.value ? "bg-paper text-ink shadow-card dark:bg-muted/30" : "text-ink/70 hover:text-ink")}>
           {o.label}
-          {o.count !== undefined && o.count > 0 && <span className="ml-1.5 rounded-full bg-maroon px-1.5 text-[10px] text-white">{o.count}</span>}
+          {o.count !== undefined && o.count > 0 && <span className="ml-1.5 inline-block rounded-full bg-maroon px-1.5 text-[10px] leading-4 text-white">{o.count}</span>}
         </button>
       ))}
     </div>
@@ -151,7 +152,7 @@ function useDialog(open: boolean, onClose: () => void) {
 export function Sheet({ open, onClose, title, children, wide, footer }: { open: boolean; onClose: () => void; title?: ReactNode; children: ReactNode; wide?: boolean; footer?: ReactNode }) {
   const box = useDialog(open, onClose);
   if (!open) return null;
-  return (
+  return createPortal(
     <div className="fixed inset-0 z-50 flex justify-end">
       <div className="absolute inset-0 bg-black/50 animate-fade" onClick={onClose} />
       <div ref={box} data-dialog tabIndex={-1} role="dialog" aria-modal="true" className={cx("relative flex h-full w-full flex-col bg-ivory shadow-pop outline-none safe-top animate-slide-in", wide ? "lg:max-w-3xl" : "lg:max-w-xl")}>
@@ -162,7 +163,8 @@ export function Sheet({ open, onClose, title, children, wide, footer }: { open: 
         <div className="flex-1 overflow-y-auto overscroll-contain scroll-thin">{children}</div>
         {footer && <div className="border-t border-line bg-paper p-3"><div className="safe-bottom">{footer}</div></div>}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 
@@ -170,7 +172,7 @@ export function Sheet({ open, onClose, title, children, wide, footer }: { open: 
 export function Modal({ open, onClose, title, children, footer }: { open: boolean; onClose: () => void; title: ReactNode; children: ReactNode; footer?: ReactNode }) {
   const box = useDialog(open, onClose);
   if (!open) return null;
-  return (
+  return createPortal(
     <div className="fixed inset-0 z-[60] flex items-end justify-center p-0 sm:items-center sm:p-4">
       <div className="absolute inset-0 bg-black/50 animate-fade" onClick={onClose} />
       <div ref={box} data-dialog tabIndex={-1} role="dialog" aria-modal="true" className="relative flex max-h-[90vh] w-full max-w-lg flex-col rounded-t-3xl bg-paper shadow-pop outline-none animate-sheet-up sm:rounded-3xl">
@@ -181,7 +183,8 @@ export function Modal({ open, onClose, title, children, footer }: { open: boolea
         <div className="overflow-y-auto overscroll-contain px-5 pb-5 scroll-thin">{children}</div>
         {footer && <div className="border-t border-line px-5 py-3"><div className="flex justify-end gap-2 safe-bottom">{footer}</div></div>}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 

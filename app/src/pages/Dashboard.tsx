@@ -1,22 +1,21 @@
-import { useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { type ReactNode, useState } from "react";
+import { Link } from "react-router-dom";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { Bell, ChevronRight, Megaphone, Sparkles, Store as StoreIcon } from "lucide-react";
+import { AlertTriangle, Bell, ChartNoAxesColumn, ChevronRight, CloudOff, ListChecks, Mail, Megaphone } from "lucide-react";
 import { q, supabase } from "../lib/supabase";
 import { useStatus } from "../lib/hooks";
 import { CHANNEL_LABEL, errorText, num, pct } from "../lib/format";
 import { currentSubscription, pushSupported } from "../lib/push";
 import { Page, PageHeader } from "../components/Layout";
 import { OperatorStatus, type OperatorInfo } from "../components/operator";
-import { PlanTop } from "../components/plan";
-import { Badge, Button, Card, CardHeader, ChannelIcon, Empty, Loading, Progress, Segmented, Stat, cx } from "../components/ui";
+import { LiveDot, PlanTop } from "../components/plan";
+import { Badge, Button, Card, CardHeader, ChannelIcon, Empty, Progress, RowChevron, SectionTitle, Segmented, Skeleton, cx } from "../components/ui";
 
 // deno-lint-ignore no-explicit-any
 type Any = any;
 type Range = "today" | "7d" | "30d" | "all";
 
 export default function Dashboard() {
-  const nav = useNavigate();
   const [range, setRange] = useState<Range>("7d");
   const stats = useQuery({
     queryKey: ["dashboard", range],
@@ -31,157 +30,189 @@ export default function Dashboard() {
   const checklist = (status.data?.checklist ?? []) as { done: boolean }[];
   const setupLeft = checklist.filter((c) => !c.done).length;
 
+  const op = status.data?.operator as OperatorInfo | undefined;
+  const askPush = pushSupported() && push.data === false;
+
+  const quiet = (setupLeft > 0 || askPush || op) && (
+    <Card className="divide-y divide-line">
+      {op && <Link to="/settings#backup" aria-label="Who handles replies: open the backup settings" className={quietRow}><OperatorStatus op={op} className="w-full" right={<span className="self-center"><RowChevron /></span>} /></Link>}
+      {askPush && <QuietRow to="/settings#notifications" icon={<Bell className="size-5" />} title="Turn on notifications" sub="A reply then reaches this device at once." />}
+      {setupLeft > 0 && <QuietRow to="/settings#setup" icon={<ListChecks className="size-5" />} title="Finish the setup" sub={`${setupLeft} of ${checklist.length} steps left`} />}
+    </Card>
+  );
+
   return (
     <>
-      <PageHeader title="Today" sub={new Date().toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long" })} />
-      <Page className="space-y-4">
-        <PlanTop />
+      <PageHeader title="Today" sub={new Date().toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long" })} right={<LiveDot />} />
+      <Page className="space-y-4 lg:space-y-5">
+        <PlanTop aside={quiet} />
 
-        {setupLeft > 0 && (
-          <Card className="flex items-center gap-3 border-gold/50 bg-gold-soft/60 p-4 cursor-pointer" onClick={() => nav("/settings")}>
-            <Sparkles className="size-5 text-gold" />
-            <div className="flex-1 text-sm"><b>Finish setup:</b> {setupLeft} of {checklist.length} steps left</div>
-            <ChevronRight className="size-4 text-muted" />
-          </Card>
-        )}
-        {pushSupported() && push.data === false && (
-          <Card className="flex items-center gap-3 p-4 cursor-pointer" onClick={() => nav("/settings#notifications")}>
-            <Bell className="size-5 text-maroon" />
-            <div className="flex-1 text-sm">Turn on notifications on this phone so replies reach you instantly.</div>
-            <ChevronRight className="size-4 text-muted" />
-          </Card>
-        )}
-
-        {status.data?.operator && (
-          <button type="button" className="block w-full text-left" onClick={() => nav("/settings#backup")} aria-label="Who handles replies: open the backup settings">
-            <OperatorStatus op={status.data.operator as OperatorInfo} className="bg-paper" right={<ChevronRight className="mt-0.5 size-4 shrink-0 text-muted" />} />
-          </button>
-        )}
-
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-3">
-          <h2 className="text-lg font-semibold">Results</h2>
+        <SectionTitle className="pt-6 lg:pt-8" sub="Is the outreach working?" right={
           <Segmented<Range> value={range} onChange={setRange} className="w-full sm:w-auto" options={[
             { value: "today", label: "Today" }, { value: "7d", label: "7 days" }, { value: "30d", label: "30 days" }, { value: "all", label: "All" }]} />
-        </div>
+        }>Results</SectionTitle>
 
-        {!s ? (stats.error ? <Card><Empty title="Couldn't load the results" sub={errorText(stats.error)} action={<Button onClick={() => stats.refetch()} loading={stats.isFetching}>Try again</Button>} /></Card> : <Loading />) : (
-          <div className={cx("space-y-4 transition-opacity", stats.isPlaceholderData && "opacity-60")}>
-            <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-              <Stat label="Reply rate" value={pct(s.cards.replied, s.cards.contacted)} sub={`${num(s.cards.replied)} of ${num(s.cards.contacted)} contacted`} />
-              <Stat label="Interested" value={pct(s.cards.positive, s.cards.contacted)} sub={`${num(s.cards.positive)} stores`} />
-              <Stat label="Orders won" value={num(s.cards.orders_won)} sub="trial + full + repeat" />
-              <Stat label="Sent in range" value={num(s.cards.sent_in_range)} sub={`${num(s.cards.sent_7d)} in 7 days`} />
+        {!s ? (stats.error
+          ? <Card><Empty icon={<CloudOff className="size-6" />} title="Could not load the results" sub={errorText(stats.error)} action={<Button onClick={() => stats.refetch()} loading={stats.isFetching}>Try again</Button>} /></Card>
+          : <div role="status" aria-label="Loading" className="space-y-4"><Skeleton className="h-28 rounded-2xl" /><div className="grid gap-4 lg:grid-cols-2"><Skeleton className="h-80 rounded-2xl" /><Skeleton className="h-80 rounded-2xl" /></div></div>
+        ) : (
+          <div className={cx("space-y-4 transition-opacity lg:space-y-5", stats.isPlaceholderData && "opacity-60")}>
+            <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-2xl border border-line bg-line shadow-card lg:grid-cols-4">
+              <Kpi label="Stores that replied" value={pct(s.cards.replied, s.cards.contacted)} sub={`${num(s.cards.replied)} of ${num(s.cards.contacted)} contacted`} />
+              <Kpi label="Interested" value={pct(s.cards.positive, s.cards.contacted)} sub={`${num(s.cards.positive)} ${s.cards.positive === 1 ? "store" : "stores"}`} />
+              <Kpi label="Orders won" value={num(s.cards.orders_won)} sub="Trial, full and repeat" />
+              <Kpi label="Messages sent" value={num(s.cards.sent_in_range)} sub={range === "7d" ? "In the last 7 days" : `${num(s.cards.sent_7d)} in the last 7 days`} />
+            </dl>
+
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-5 lg:gap-5">
+              <Funnel f={s.funnel} className="lg:col-span-3" />
+              <Channels rows={s.channels as Any[]} className="lg:col-span-2" />
             </div>
-
-            <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-              <ResearchCard r={s.research} onOpen={() => nav("/stores")} />
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-3 lg:gap-5">
+              <Mailboxes rows={s.senders as Any[]} />
               <RegionCard regions={s.regions} target={s.region_target} />
+              <ResearchCard r={s.research} />
             </div>
 
-            <Card>
-              <CardHeader title="Channels" sub="In the selected range" />
-              <div className="overflow-x-auto px-4 pb-4">
-                <table className="w-full text-sm">
-                  <thead className="text-xs text-muted">
-                    <tr className="text-left"><th className="py-1.5 font-medium">Channel</th><th className="font-medium">Sent</th><th className="font-medium">Delivered</th><th className="font-medium">Bounced</th><th className="font-medium">Replies</th><th className="font-medium">Positive</th></tr>
-                  </thead>
-                  <tbody>
-                    {(s.channels as Any[]).map((c) => (
-                      <tr key={c.channel} className="border-t border-line">
-                        <td className="py-2"><span className="flex items-center gap-2"><ChannelIcon channel={c.channel} />{CHANNEL_LABEL[c.channel]}</span></td>
-                        <td>{num(c.sent)}</td><td>{num(c.delivered)}</td>
-                        <td className={cx(c.sent > 20 && c.bounced_failed / c.sent > 0.03 && "text-bad font-medium")}>{num(c.bounced_failed)}</td>
-                        <td>{num(c.replies)} <span className="text-xs text-muted">{pct(c.replies, c.leads_contacted)}</span></td>
-                        <td>{num(c.positive)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </Card>
-
-            <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-              <Funnel f={s.funnel} />
-              <Card>
-                <CardHeader title="Mailboxes" sub="Warm-up and today's caps" right={<button className="text-xs text-maroon" onClick={() => nav("/settings#mailboxes")}>Manage</button>} />
-                <div className="divide-y divide-line px-4 pb-3">
-                  {(s.senders as Any[]).length === 0 && <div className="py-6 text-center text-sm text-muted">No mailbox connected yet.</div>}
-                  {(s.senders as Any[]).map((m) => (
-                    <div key={m.id} className="py-2.5">
-                      <div className="flex items-center justify-between gap-2 text-sm">
-                        <span className="truncate">{m.email}</span>
-                        {m.paused ? <Badge tone="bad">Paused</Badge> : !m.cold_enabled ? <Badge>Warm-up only</Badge> : m.token_status !== "ok" ? <Badge tone="bad">Reconnect</Badge> : <Badge tone="ok">Sending</Badge>}
-                      </div>
-                      <div className="mt-1.5 flex items-center gap-3 text-xs text-muted">
-                        <div className="flex-1"><Progress value={m.sent_today} max={m.today_cap || 1} tone={m.paused ? "bad" : "maroon"} /></div>
-                        <span>{m.sent_today}/{m.today_cap}</span>
-                        <span>day {m.warmup_day}</span>
-                        <span className={cx(m.bounce_rate > 3 && "text-bad font-medium")}>{m.bounce_rate}% bounce</span>
-                      </div>
-                      {m.paused && m.pause_reason && <div className="mt-1 text-xs text-bad">{m.pause_reason}</div>}
-                    </div>
-                  ))}
-                </div>
-              </Card>
-            </div>
-
-            <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-              <Card>
-                <CardHeader title="Best segments" sub="Reply rate of stores first contacted in range" />
-                <div className="px-4 pb-4 space-y-2">
-                  {(s.segments as Any[]).slice(0, 6).map((g) => (
-                    <div key={g.segment} className="flex items-center justify-between text-sm">
-                      <span className="truncate">{g.segment}</span>
-                      <span className="text-muted">{pct(g.replied, g.contacted)} · {g.contacted} sent · {g.positive} interested</span>
-                    </div>
-                  ))}
-                  {(s.segments as Any[]).length === 0 && <div className="text-sm text-muted">Nothing sent in this range yet.</div>}
-                </div>
-              </Card>
-              <Card>
-                <CardHeader title="Best subject lines" sub="First emails only" />
-                <div className="px-4 pb-4 space-y-2">
-                  {(s.subjects as Any[]).slice(0, 6).map((g, i) => (
-                    <div key={i} className="flex items-center justify-between gap-3 text-sm">
-                      <span className="truncate">{g.subject}</span>
-                      <span className="shrink-0 text-muted">{pct(g.replied, g.sent)} of {g.sent}</span>
-                    </div>
-                  ))}
-                  {(s.subjects as Any[]).length === 0 && <div className="text-sm text-muted">No campaign emails in this range yet.</div>}
-                </div>
-              </Card>
-            </div>
-
-            <Card className="flex items-center gap-3 p-4 cursor-pointer lg:hidden" onClick={() => nav("/campaigns")}>
-              <Megaphone className="size-5 text-maroon" />
-              <div className="flex-1 text-sm font-medium">Campaigns</div>
-              <ChevronRight className="size-4 text-muted" />
+            <Card className="grid divide-y divide-line lg:grid-cols-2 lg:divide-x lg:divide-y-0">
+              <Best title="Best kinds of store" sub="By reply rate, stores first contacted in this time" empty="No store was contacted in this time."
+                rows={(s.segments as Any[]).slice(0, 6).map((g) => ({ name: segmentName(g.segment), rate: pct(g.replied, g.contacted), sub: `${num(g.contacted)} contacted, ${num(g.positive)} interested` }))} />
+              <Best title="Best subject lines" sub="First emails only" empty="No campaign email was sent in this time."
+                rows={(s.subjects as Any[]).slice(0, 6).map((g) => ({ name: subjectText(g.subject), full: g.subject, rate: pct(g.replied, g.sent), sub: `${num(g.sent)} sent` }))} />
             </Card>
           </div>
         )}
+        <Card className="lg:hidden"><QuietRow to="/campaigns" icon={<Megaphone className="size-5" />} title="Campaigns" sub="The message sequences" /></Card>
       </Page>
     </>
   );
 }
 
-function ResearchCard({ r, onOpen }: { r: Any; onOpen: () => void }) {
+const quietRow = "flex w-full items-center gap-3 px-4 py-3 text-left transition first:rounded-t-2xl last:rounded-b-2xl hover:bg-sand/50 sm:px-5";
+
+function QuietRow({ to, icon, title, sub }: { to: string; icon: ReactNode; title: string; sub: string }) {
   return (
-    <Card className="cursor-pointer" onClick={onOpen}>
-      <CardHeader title={<span className="flex items-center gap-2"><StoreIcon className="size-4 text-gold" />Store research</span>} sub="Completed today vs target" right={<ChevronRight className="size-4 text-muted" />} />
-      <div className="px-4 pb-4">
-        <div className="flex items-baseline gap-2">
-          <span className="text-3xl font-semibold leading-none">{r.completed_today}</span>
-          <span className="text-sm text-muted">/ {r.target_completed}</span>
-          <span className="ml-auto text-xs text-muted">🇮🇳 {r.completed_today_india} · 🌍 {r.completed_today_international}</span>
-        </div>
-        <div className="mt-2"><Progress value={r.completed_today} max={r.target_completed} tone="gold" /></div>
-        <div className="mt-3 grid grid-cols-3 gap-2 text-center text-xs">
-          <div className="rounded-xl bg-sand/60 p-2"><div className="text-lg font-semibold">{r.suspicious_waiting}</div><div className="text-muted">to review</div></div>
-          <div className="rounded-xl bg-sand/60 p-2"><div className="text-lg font-semibold">{r.waiting_to_contact}</div><div className="text-muted">ready to contact</div></div>
-          <div className="rounded-xl bg-sand/60 p-2"><div className="text-lg font-semibold">{r.gathered_today}</div><div className="text-muted">gathered today</div></div>
-        </div>
-      </div>
+    <Link to={to} className={quietRow}>
+      <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-sand text-ink/70">{icon}</span>
+      <span className="min-w-0 flex-1"><span className="block text-[15px] font-medium leading-snug">{title}</span><span className="block text-[13px] text-muted">{sub}</span></span>
+      <RowChevron />
+    </Link>
+  );
+}
+
+function Kpi({ label, value, sub }: { label: string; value: string; sub: string }) {
+  return (
+    <div className="bg-paper px-4 py-4 sm:px-5">
+      <dt className="text-[13px] text-muted">{label}</dt>
+      <dd className="mt-1 text-[32px] font-semibold leading-none tracking-tight tabular-nums">{value}</dd>
+      <dd className="mt-2 text-xs text-muted">{sub}</dd>
+    </div>
+  );
+}
+
+/** Each step as a share of the stores contacted. */
+function Funnel({ f, className }: { f: Any; className?: string }) {
+  const steps = [
+    ["Contacted", f.contacted], ["Replied", f.replied], ["Interested", f.interested], ["Line sheet sent", f.line_sheet_sent],
+    ["Trial order", f.trial_order], ["Ordered", f.ordered], ["Reordered", f.reordered],
+  ] as [string, number][];
+  const max = Math.max(1, ...steps.map(([, n]) => n));
+  return (
+    <Card className={cx("flex flex-col", className)}>
+      <CardHeader title="From first message to order" sub="Stores first contacted in this time" />
+      {!f.contacted ? <Empty icon={<ChartNoAxesColumn className="size-6" />} title="No store was contacted in this time" sub="Choose a longer time above." /> : (
+        <ol className="flex flex-1 flex-col justify-between gap-1 px-4 pb-4 sm:px-5 sm:pb-5">
+          {steps.map(([label, n], i) => (
+            <li key={label} className="grid grid-cols-[6.75rem_1fr_3rem] items-center gap-3 py-1 sm:grid-cols-[8rem_1fr_3.5rem]">
+              <span className={cx("text-sm", !n && "text-muted")}>{label}</span>
+              <span className="flex h-7 items-center gap-2">
+                {n > 0 && <span className="h-full rounded-r-[4px] bg-maroon transition-[width] duration-300" style={{ width: `max(4px, calc((100% - 2.5rem) * ${n / max}))` }} />}
+                <span className={cx("text-sm tabular-nums", n ? "font-semibold" : "text-muted")}>{num(n)}</span>
+              </span>
+              <span className="text-right text-[13px] tabular-nums text-muted">{i === 0 ? "" : pct(n, f.contacted)}</span>
+            </li>
+          ))}
+        </ol>
+      )}
     </Card>
+  );
+}
+
+function Channels({ rows, className }: { rows: Any[]; className?: string }) {
+  return (
+    <Card className={className}>
+      <CardHeader title="Channels" sub="Which way reaches stores best" />
+      <ul className="divide-y divide-line border-t border-line">
+        {rows.map((c) => {
+          const high = c.sent > 20 && c.bounced_failed / c.sent > 0.03;
+          // Some stores write more than once, so replies can be more than the stores contacted: then a share means nothing.
+          const rate = c.replies <= c.leads_contacted ? pct(c.replies, c.leads_contacted) : "";
+          return (
+            <li key={c.channel} className="px-4 py-3.5 sm:px-5">
+              <div className="flex items-center gap-2 text-[15px] font-medium"><ChannelIcon channel={c.channel} className="size-[18px]" />{CHANNEL_LABEL[c.channel]}<span className="ml-auto text-sm font-normal tabular-nums text-muted">{num(c.sent)} sent</span></div>
+              <dl className="mt-2.5 grid grid-cols-4 gap-2">
+                <Fact label="Delivered" value={c.channel === "whatsapp" && c.sent > 0 && !c.delivered ? "–" : num(c.delivered)} />
+                <Fact label="Bounced" value={num(c.bounced_failed)} bad={high} />
+                <Fact label="Replies" value={num(c.replies)} extra={rate && rate !== "–" ? rate : ""} />
+                <Fact label="Positive" value={num(c.positive)} />
+              </dl>
+              {high && <p className="mt-2 flex items-center gap-1.5 text-[13px] text-bad"><AlertTriangle className="size-4 shrink-0" />{pct(c.bounced_failed, c.sent)} bounced. Above 3% is too high.</p>}
+            </li>
+          );
+        })}
+      </ul>
+    </Card>
+  );
+}
+
+function Fact({ label, value, extra, bad }: { label: string; value: string; extra?: string; bad?: boolean }) {
+  return <div className="flex flex-col-reverse justify-end"><dt className="text-xs text-muted">{label}</dt><dd className={cx("text-lg font-semibold leading-tight tabular-nums", bad && "text-bad")}>{value}{extra && <span className="ml-1 text-xs font-normal text-muted">{extra}</span>}</dd></div>;
+}
+
+function Mailboxes({ rows }: { rows: Any[] }) {
+  return (
+    <Card>
+      <CardHeader title="Mailboxes" sub="Warm-up and today's limits" right={<Link to="/settings#mailboxes" className="-my-2 -mr-2 inline-flex h-10 items-center rounded-lg px-2 text-[13px] font-medium text-maroon hover:bg-sand">Manage</Link>} />
+      {rows.length === 0 ? <Empty icon={<Mail className="size-6" />} title="No mailbox connected yet" sub="Emails start when you connect one." /> : (
+        <ul className="divide-y divide-line border-t border-line">
+          {rows.map((m) => (
+            <li key={m.id} className="px-4 py-3.5 sm:px-5">
+              <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+                <span className="min-w-0 break-all text-sm font-medium">{m.email}</span>
+                {m.paused ? <Badge tone="bad">Paused</Badge> : !m.cold_enabled ? <Badge>Warm-up only</Badge> : m.token_status !== "ok" ? <Badge tone="bad">Reconnect</Badge> : <Badge tone="ok">Sending</Badge>}
+              </div>
+              <div className="my-2.5"><Progress value={m.sent_today} max={Math.max(m.today_cap, m.sent_today, 1)} tone={m.paused ? "bad" : "maroon"} label="Sent today" /></div>
+              <div className="flex flex-wrap justify-between gap-x-3 text-[13px] tabular-nums text-muted">
+                <span>{num(m.sent_today)} sent today{m.today_cap > 0 ? `, limit ${num(m.today_cap)}` : ""}</span>
+                <span>Day {m.warmup_day}</span>
+                <span className={cx(m.bounce_rate > 3 && "font-medium text-bad")}>{m.bounce_rate}% bounced</span>
+              </div>
+              {m.paused && m.pause_reason && <div className="mt-1.5 break-words text-[13px] text-bad">{m.pause_reason}</div>}
+            </li>
+          ))}
+        </ul>
+      )}
+    </Card>
+  );
+}
+
+function ResearchCard({ r }: { r: Any }) {
+  return (
+    <Link to="/stores" className="block rounded-2xl">
+      <Card className="h-full transition hover:border-muted/50">
+        <CardHeader title="Store research" sub="Finished today" right={<ChevronRight className="size-4 text-muted" />} />
+        <div className="px-4 pb-4 sm:px-5 sm:pb-5">
+          <div className="flex items-baseline gap-1.5 tabular-nums"><span className="text-[32px] font-semibold leading-none tracking-tight">{num(r.completed_today)}</span><span className="text-sm text-muted">of {num(r.target_completed)}</span></div>
+          <div className="mt-3"><Progress value={r.completed_today} max={r.target_completed} tone="gold" label="Stores finished today" /></div>
+          <p className="mt-2 text-[13px] text-muted">{num(r.completed_today_india)} India, {num(r.completed_today_international)} international</p>
+          <dl className="mt-4 grid grid-cols-3 gap-2 border-t border-line pt-3">
+            <Fact label="To review" value={num(r.suspicious_waiting)} />
+            <Fact label="To contact" value={num(r.waiting_to_contact)} />
+            <Fact label="Found today" value={num(r.gathered_today)} />
+          </dl>
+        </div>
+      </Card>
+    </Link>
   );
 }
 
@@ -189,44 +220,55 @@ function RegionCard({ regions, target }: { regions: Any[]; target: { india: numb
   const india = regions.find((r) => r.region === "india") ?? { contacted: 0, replied: 0 };
   const intl = regions.find((r) => r.region === "international") ?? { contacted: 0, replied: 0 };
   const total = india.contacted + intl.contacted;
-  const indiaShare = total ? Math.round((100 * india.contacted) / total) : 0;
+  const share = total ? Math.round((100 * india.contacted) / total) : 0;
+  const row = (name: string, dot: string, r: Any, part: number, goal: number) => (
+    <div className="flex items-start gap-2.5 py-3">
+      <span className={cx("mt-1.5 size-2.5 shrink-0 rounded-[3px]", dot)} />
+      <div className="min-w-0 flex-1"><div className="text-sm font-medium">{name}</div><div className="text-[13px] text-muted">{num(r.contacted)} contacted, {pct(r.replied, r.contacted)} replied</div></div>
+      <div className="text-right tabular-nums"><div className="text-lg font-semibold leading-tight">{total ? `${part}%` : "–"}</div><div className="text-xs text-muted">target {goal}%</div></div>
+    </div>
+  );
   return (
     <Card>
-      <CardHeader title="India vs international" sub={`Target ${target.india}/${target.international}`} />
-      <div className="px-4 pb-4">
-        <div className="flex h-3 overflow-hidden rounded-full bg-sand">
-          <div className="bg-maroon" style={{ width: `${total ? indiaShare : target.india}%`, opacity: total ? 1 : 0.25 }} />
-          <div className="bg-gold" style={{ width: `${total ? 100 - indiaShare : target.international}%`, opacity: total ? 1 : 0.25 }} />
+      <CardHeader title="India and international" sub="Stores contacted. The mark is the target." />
+      <div className="px-4 pb-2 sm:px-5">
+        <div className="relative py-1.5">
+          <div className="flex h-3 gap-0.5 overflow-hidden rounded-full bg-sand">
+            {total > 0 && <>{share > 0 && <div className="bg-maroon" style={{ width: `${share}%` }} />}{share < 100 && <div className="flex-1 bg-email-followup" />}</>}
+          </div>
+          <span title={`Target: ${target.india}% India`} className="absolute inset-y-0 w-0.5 rounded bg-ink ring-2 ring-paper" style={{ left: `calc(${target.india}% - 1px)` }} />
         </div>
-        <div className="mt-3 grid grid-cols-2 gap-3 text-sm">
-          <div><div className="flex items-center gap-1.5"><span className="size-2 rounded-full bg-maroon" />India {total ? `${indiaShare}%` : ""}</div><div className="text-xs text-muted">{india.contacted} contacted · {pct(india.replied, india.contacted)} replied</div></div>
-          <div><div className="flex items-center gap-1.5"><span className="size-2 rounded-full bg-gold" />International {total ? `${100 - indiaShare}%` : ""}</div><div className="text-xs text-muted">{intl.contacted} contacted · {pct(intl.replied, intl.contacted)} replied</div></div>
+        <div className="mt-1 divide-y divide-line">
+          {row("India", "bg-maroon", india, share, target.india)}
+          {row("International", "bg-email-followup", intl, 100 - share, target.international)}
         </div>
       </div>
     </Card>
   );
 }
 
-function Funnel({ f }: { f: Any }) {
-  const steps = [
-    ["Contacted", f.contacted], ["Replied", f.replied], ["Interested", f.interested], ["Line sheet sent", f.line_sheet_sent],
-    ["Trial order", f.trial_order], ["Ordered", f.ordered], ["Reordered", f.reordered],
-  ] as [string, number][];
-  const max = Math.max(1, f.contacted);
+function Best({ title, sub, rows, empty }: { title: string; sub: string; empty: string; rows: { name: string; full?: string; rate: string; sub: string }[] }) {
   return (
-    <Card>
-      <CardHeader title="Funnel" sub="Stores first contacted in range" />
-      <div className="space-y-2 px-4 pb-4">
-        {steps.map(([label, n]) => (
-          <div key={label} className="flex items-center gap-3 text-sm">
-            <div className="w-28 shrink-0 text-xs text-muted">{label}</div>
-            <div className="h-6 flex-1 overflow-hidden rounded-lg bg-sand/60">
-              <div className="flex h-full items-center rounded-lg bg-maroon/85 px-2 text-xs text-white" style={{ width: `${Math.max(n ? 8 : 0, (100 * n) / max)}%` }}>{n || ""}</div>
-            </div>
-            <div className="w-10 shrink-0 text-right text-xs text-muted">{label === "Contacted" ? "" : pct(n, f.contacted)}</div>
-          </div>
-        ))}
-      </div>
-    </Card>
+    <div className="pb-2">
+      <CardHeader title={title} sub={sub} />
+      {rows.length === 0 ? <p className="px-4 pb-4 text-sm text-muted sm:px-5">{empty}</p> : (
+        <ol>
+          {rows.map((g, i) => (
+            <li key={i} className="flex items-start justify-between gap-4 px-4 py-2 sm:px-5" title={g.full}>
+              <span className="min-w-0"><span className="block break-words text-sm font-medium">{g.name}</span><span className="block text-[13px] text-muted">{g.sub}</span></span>
+              <span className="shrink-0 text-right"><span className="block text-sm font-semibold tabular-nums">{g.rate}</span><span className="block text-xs text-muted">replied</span></span>
+            </li>
+          ))}
+        </ol>
+      )}
+    </div>
   );
+}
+
+const segmentName = (s: string) => { if (/^unsegmented$/i.test(s)) return "Type not set"; const t = s.replace(/_/g, " ").trim(); return t.charAt(0).toUpperCase() + t.slice(1); };
+
+/** A subject as a store sees it: the first of its versions, with the store's own details named in brackets. */
+function subjectText(raw: string): string {
+  const fields = (raw ?? "").replace(/\{(\w+)\}/g, (_, k: string) => `[${k.replace(/_/g, " ")}]`);
+  return fields.replace(/\{([^{}|]*)\|[^{}]*\}/g, "$1");
 }

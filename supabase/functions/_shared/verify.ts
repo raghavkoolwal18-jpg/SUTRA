@@ -19,26 +19,38 @@ const DISPOSABLE = new Set([
 ]);
 const mxCache = new Map<string, boolean>();
 
-/** Does this domain have mail servers? (DNS over HTTPS; an MX-less domain with an A record still takes mail.) */
+/**
+ * Does this domain have mail servers? (DNS over HTTPS.) By the book, a domain without an MX record may still
+ * take mail at its web address, but for shops that address is a web host that never answers: those bounced
+ * every time, and bounces are what sends the rest of our email to spam. So no MX means no email.
+ */
 async function domainTakesMail(domain: string): Promise<boolean> {
   const hit = mxCache.get(domain);
   if (hit !== undefined) return hit;
-  let ok = false;
-  for (const type of ["MX", "A"] as const) {
-    const res = await fetch(`https://dns.google/resolve?name=${encodeURIComponent(domain)}&type=${type}`, {
-      headers: { Accept: "application/dns-json" },
-      signal: AbortSignal.timeout(10_000),
-    });
-    if (!res.ok) throw new Error(`DNS lookup failed (${res.status})`);
-    const body = await res.json();
-    if (body.Status === 3) break; // no such domain
-    if ((body.Answer ?? []).some((a: { type: number }) => a.type === (type === "MX" ? 15 : 1))) {
-      ok = true;
-      break;
-    }
-  }
+  const res = await fetch(`https://dns.google/resolve?name=${encodeURIComponent(domain)}&type=MX`, {
+    headers: { Accept: "application/dns-json" },
+    signal: AbortSignal.timeout(10_000),
+  });
+  if (!res.ok) throw new Error(`DNS lookup failed (${res.status})`);
+  const body = await res.json();
+  // 0 = answered, 3 = no such domain. Anything else is a DNS fault, not an answer about the store.
+  if (body.Status !== 0 && body.Status !== 3) throw new Error(`DNS lookup failed (status ${body.Status})`);
+  // "0 ." is how a domain says it takes no mail at all.
+  const ok = (body.Answer ?? []).some((a: { type: number; data?: string }) => a.type === 15 && !/^\d+\s+\.$/.test((a.data ?? "").trim()));
   mxCache.set(domain, ok);
   return ok;
+}
+
+/** Last look before an email goes out: true only when the domain surely has no mail server. */
+export async function cannotTakeMail(email: string): Promise<boolean> {
+  const domain = email.trim().split("@")[1]?.toLowerCase();
+  if (!domain) return true;
+  if (MOCK_PROVIDERS) return domain.startsWith("nomx.");
+  try {
+    return !(await domainTakesMail(domain));
+  } catch {
+    return false; // DNS is unreachable: that says nothing about the store
+  }
 }
 
 /** The free check, used when no MillionVerifier key is saved. Throws only if DNS itself is unreachable. */
