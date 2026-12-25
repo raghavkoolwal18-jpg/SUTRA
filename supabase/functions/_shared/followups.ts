@@ -312,14 +312,14 @@ export function nudgeText(p: { channel: "email" | "whatsapp"; contact_name?: unk
   const hi = name ? `Hi ${name}` : "Hi";
   if (p.channel === "whatsapp") {
     if (p.nudges_sent >= 1) {
-      return `${hi}, just one last check-in from SUTRA. If any designs caught your eye, I'm happy to share more photos, prices or a small trial order to start. No pressure at all!`;
+      return `${hi}, just one last check-in from SUTRA. If any designs caught your eye, I'm happy to share more photos and details, and we also make custom pieces. No pressure at all!`;
     }
     return sheet
       ? `${hi}! Just checking in from SUTRA. Did you get a chance to look at the line sheet? Happy to answer anything on designs, quantities or shipping, or send more photos of any piece.`
       : `${hi}! Just checking in from SUTRA on my last message. Happy to answer any questions or send photos of designs that would suit your store.`;
   }
   if (p.nudges_sent >= 1) {
-    return `${hi},\n\nOne last check-in from my side. If any SUTRA designs caught your eye, I'm happy to share more photos and prices, or set up a small trial order so you can see the quality first-hand.\n\nEither way, thank you for your time.`;
+    return `${hi},\n\nOne last check-in from my side. If any SUTRA designs caught your eye, I'm happy to share more photos and details. We also make custom pieces.\n\nEither way, thank you for your time.`;
   }
   return sheet
     ? `${hi},\n\nJust following up on my last email. Did you get a chance to look through the SUTRA line sheet?\n\nI'm happy to answer any questions on designs, minimum quantities or shipping, or send more photos of any piece you like.`

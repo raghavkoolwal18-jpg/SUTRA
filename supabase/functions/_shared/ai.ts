@@ -46,8 +46,8 @@ export class AiError extends Error {
 
 const DEFAULT_BRIEF = `SUTRA is a handcrafted 925 sterling silver heritage jewellery brand from Johari Bazar, Jaipur, India.
 Work: Kundan, Polki, Jadau, Meenakari and gemstone pieces, made by our own karigars.
-Wholesale (B2B) for boutiques and jewellery stores in India and abroad: low minimum trial orders, a line sheet with wholesale prices on request, samples possible, custom pieces and private label on request.
-Next steps we offer: send the line sheet / catalogue, a short WhatsApp video call to show pieces, or a small trial order.`;
+Wholesale (B2B) for boutiques and jewellery stores in India and abroad: a line sheet with wholesale prices on request, samples possible, custom pieces and private label on request.
+Next steps we offer: send the line sheet / catalogue, a short WhatsApp video call to show pieces, or a custom piece. Never offer a trial order.`;
 
 export interface ThreadLine {
   direction: "in" | "out";
