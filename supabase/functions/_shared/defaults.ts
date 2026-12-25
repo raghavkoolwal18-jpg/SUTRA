@@ -41,11 +41,7 @@ Shall I send the line sheet for {store}?`,
   },
   {
     step_no: 5, channel: "email", day_offset: 9, is_followup_in_thread: true,
-    body_template: `{first_name}, one more idea for {store}: for a first order we can put together a mixed trial set with no per-design minimum, and custom or private-label pieces later once they sell.
-
-Reply "yes" and I'll send the line sheet today.
-
-{sender_first_name}`,
+    body_template: `Hi {first_name}, one last idea for {store}: we also make custom pieces. Reply 'yes' and I'll send the line sheet with prices.`,
   },
   {
     step_no: 6, channel: "email", day_offset: 14, is_followup_in_thread: true,
