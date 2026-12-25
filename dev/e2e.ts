@@ -251,6 +251,10 @@ check("inbox poll picked up the reply", poll.status === 200 && poll.body.receive
 const autoDraft = await sb.from("drafts").select("id, created_by, attach_line_sheet, body, status").eq("lead_id", first.lead_id).eq("status", "waiting").maybeSingle();
 check("a reply gets the standard answer drafted at once, with the line sheet going along",
   autoDraft.data?.created_by === "auto" && autoDraft.data?.attach_line_sheet === true && /line sheet/i.test(autoDraft.data?.body ?? ""), autoDraft.data);
+check("the email answer carries no link: the PDF is attached", !/https?:|www\.|drive\.google/i.test(autoDraft.data?.body ?? "") && /attached/.test(autoDraft.data?.body ?? ""), autoDraft.data);
+const linkDraft = await tool("create_reply_draft", { lead_id: first.lead_id, channel: "email", body: "Here it is: https://drive.google.com/file/d/abc/view" });
+const keptDraft = await sb.from("drafts").select("status").eq("id", autoDraft.data!.id).single();
+check("a draft with a link is refused, and the waiting one stays", linkDraft.isError && /never sent to stores/.test(linkDraft.text) && keptDraft.data?.status === "waiting", { linkDraft: linkDraft.text, kept: keptDraft.data });
 const alert = await sb.from("events").select("payload").eq("type", "notification").order("created_at", { ascending: false }).limit(5);
 check("the owner gets a phone alert: 'Reply from <store>'", (alert.data ?? []).some((e: any) => /Reply from/.test(e.payload?.title ?? "")), alert.data);
 const convs = await tool("list_conversations", { needs_action: true });

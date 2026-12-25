@@ -122,7 +122,6 @@ export function firstNameOf(contact: string | null | undefined): string | null {
 export function fillTemplate(
   body: string,
   lead: { contact_name?: string | null; store_name?: string | null; city?: string | null; country?: string | null },
-  s: { wholesale_link?: string | null },
 ): string {
   const first = firstNameOf(lead.contact_name);
   const out = first ? body.replace(/\{first_name\}/gi, first) : body.replace(/,?[ \t]*\{first_name\}/gi, "");
@@ -130,5 +129,5 @@ export function fillTemplate(
     .replace(/\{store\}/gi, lead.store_name || "your store")
     .replace(/\{city\}/gi, lead.city || "")
     .replace(/\{country\}/gi, lead.country || "")
-    .replace(/\{wholesale_link\}/gi, s.wholesale_link || "");
+    .replace(/\{wholesale_link\}/gi, "");
 }

@@ -4,6 +4,7 @@ import { type Actor, logEvent } from "./events.ts";
 import { HttpError } from "./http.ts";
 import { sendEmail } from "./mail/index.ts";
 import { withFooter } from "./merge.ts";
+import { refuseLinks, withoutLinks } from "./nolinks.ts";
 import { getSettings } from "./settings.ts";
 import type { Lead, Sender, Thread } from "./types.ts";
 import { sendDocument, sendText, windowOpenUntil } from "./whatsapp.ts";
@@ -55,6 +56,7 @@ export async function sendReply(input: ReplyInput): Promise<{ message_id: string
   if (settings.channel_paused[input.channel]) throw new HttpError(409, `${input.channel} sending is paused in Settings`);
   const body = input.body?.trim();
   if (!body) throw new HttpError(400, "The message is empty");
+  refuseLinks(body, input.subject);
   const lead = await maybe<Lead>(db().from("leads").select("*").eq("id", input.leadId).maybeSingle());
   if (!lead) throw new HttpError(404, "Lead not found");
   if (lead.do_not_contact) throw new HttpError(409, "This lead is on the do-not-contact list");
@@ -79,7 +81,7 @@ export async function sendReply(input: ReplyInput): Promise<{ message_id: string
         .eq("direction", "in").order("received_at", { ascending: false }).limit(1).maybeSingle(),
     );
     const subject = input.subject?.trim() || reSubject(thread?.subject ?? lastIn?.subject);
-    const text = withFooter(body, sender.signature, null);
+    const text = withoutLinks(withFooter(body, sender.signature, null));
     // The PDF is fetched before anything is sent: if Drive can't give it, nothing goes and the owner is told why.
     const attachments = input.attachLineSheet ? [await lineSheetFile(settings)] : undefined;
     const sent = await sendEmail(sender, {
@@ -153,6 +155,7 @@ export async function sendDraft(draftId: string, actor: Actor, approvedVia: "app
   if (!["waiting", "approved", "failed"].includes(draft.status)) throw new HttpError(409, `This draft is already ${draft.status}`);
   const body = edits?.body?.trim() || draft.body;
   const subject = edits?.subject?.trim() || draft.subject;
+  refuseLinks(body, subject);
   if (edits?.body || edits?.subject) {
     await db().from("drafts").update({ body, subject, updated_at: new Date().toISOString() }).eq("id", draft.id);
   }

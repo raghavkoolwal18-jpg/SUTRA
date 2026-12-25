@@ -1,4 +1,5 @@
 // Mail-merge: merge fields, spintax and the footer.
+import { countLinks, withoutLinks } from "./nolinks.ts";
 import type { Lead } from "./types.ts";
 
 export interface MergeContext {
@@ -10,7 +11,8 @@ export interface MergeContext {
   segment: string;
   sender_name: string;
   sender_first_name: string;
-  wholesale_link: string;
+  /** Always empty: stores never get a link. Kept so an old message that has the field doesn't show it. */
+  wholesale_link: "";
 }
 
 export const MERGE_FIELDS = [
@@ -34,7 +36,7 @@ export function firstName(contact: string | null | undefined): string {
 export function buildContext(
   lead: Pick<Lead, "contact_name" | "store_name" | "city" | "country" | "custom_line" | "segment">,
   sender: { display_name?: string | null } | null,
-  opts: { wholesale_link?: string; owner_name?: string } = {},
+  opts: { owner_name?: string } = {},
 ): MergeContext {
   const senderName = sender?.display_name || opts.owner_name || "Raghav";
   return {
@@ -46,7 +48,7 @@ export function buildContext(
     segment: lead.segment ?? "",
     sender_name: senderName,
     sender_first_name: senderName.split(/\s+/)[0],
-    wholesale_link: opts.wholesale_link ?? "",
+    wholesale_link: "",
   };
 }
 
@@ -64,7 +66,7 @@ export function render(template: string | null | undefined, ctx: MergeContext, r
     const pick = options[Math.floor(rand() * options.length)] ?? "";
     out = out.slice(0, m.index!) + pick + out.slice(m.index! + m[0].length);
   }
-  return tidy(out);
+  return tidy(withoutLinks(out));
 }
 
 /** Collapse blank lines and punctuation left behind by an empty merge field, and trim spaces. */
@@ -88,10 +90,6 @@ export function withFooter(body: string, signature: string | null | undefined, f
   return parts.join("\n\n");
 }
 
-export function countLinks(text: string): number {
-  return (text.match(/(https?:\/\/|www\.)\S+/gi) ?? []).length;
-}
-
 export function wordCount(text: string): number {
   return text.split(/\s+/).filter(Boolean).length;
 }
@@ -104,14 +102,12 @@ export function lintStep(step: { step_no: number; channel: string; subject_templ
     if (!step.is_followup_in_thread && !step.subject_template?.trim()) issues.push(`Step ${step.step_no}: email needs a subject`);
     if (!body.trim()) issues.push(`Step ${step.step_no}: email body is empty`);
     if (step.step_no === 1 || !step.is_followup_in_thread) {
-      if (countLinks(body) > 0) issues.push(`Step ${step.step_no}: the first email must not contain links`);
       if (wordCount(body) > 130) issues.push(`Step ${step.step_no}: keep the first email under about 120 words (now ${wordCount(body)})`);
-    } else if (countLinks(body) > 1) {
-      issues.push(`Step ${step.step_no}: follow-ups may contain at most one link`);
     }
   } else if (!body.trim() && !step.wa_template_name) {
     issues.push(`Step ${step.step_no}: message text is empty`);
   }
+  if (countLinks(body) > 0 || /\{wholesale_link\}/i.test(body)) issues.push(`Step ${step.step_no}: take the link out. Stores never get links, only the message and the PDF`);
   const unknown = [...body.matchAll(/\{([a-z_]+)\}/gi)].map((m) => m[1].toLowerCase())
     .filter((k) => !(MERGE_FIELDS as readonly string[]).includes(k));
   if (unknown.length) issues.push(`Step ${step.step_no}: unknown merge field(s) ${[...new Set(unknown)].map((k) => `{${k}}`).join(", ")}`);

@@ -306,7 +306,7 @@ function firstName(contact: unknown): string | null {
   return s.charAt(0).toUpperCase() + s.slice(1).toLowerCase();
 }
 
-export function nudgeText(p: { channel: "email" | "whatsapp"; contact_name?: unknown; stage?: unknown; nudges_sent: number; wholesale_link?: string }): string {
+export function nudgeText(p: { channel: "email" | "whatsapp"; contact_name?: unknown; stage?: unknown; nudges_sent: number }): string {
   const name = firstName(p.contact_name);
   const sheet = p.stage === "line_sheet_sent";
   const hi = name ? `Hi ${name}` : "Hi";
@@ -322,7 +322,7 @@ export function nudgeText(p: { channel: "email" | "whatsapp"; contact_name?: unk
     return `${hi},\n\nOne last check-in from my side. If any SUTRA designs caught your eye, I'm happy to share more photos and prices, or set up a small trial order so you can see the quality first-hand.\n\nEither way, thank you for your time.`;
   }
   return sheet
-    ? `${hi},\n\nJust following up on my last email. Did you get a chance to look through the SUTRA line sheet${p.wholesale_link ? ` (${p.wholesale_link})` : ""}?\n\nI'm happy to answer any questions on designs, minimum quantities or shipping, or send more photos of any piece you like.`
+    ? `${hi},\n\nJust following up on my last email. Did you get a chance to look through the SUTRA line sheet?\n\nI'm happy to answer any questions on designs, minimum quantities or shipping, or send more photos of any piece you like.`
     : `${hi},\n\nJust following up on my last email. I'm happy to answer any questions, or share photos and wholesale prices of designs that would suit your store.\n\nLooking forward to hearing from you.`;
 }
 
@@ -346,7 +346,7 @@ export async function createNudges(limit = 30): Promise<{ drafted: number }> {
       ? await maybe<{ subject: string | null }>(db().from("threads").select("subject").eq("id", d.thread_id).maybeSingle())
       : null;
     const subject = d.channel === "email" ? `Re: ${(thread?.subject ?? "SUTRA wholesale").replace(/^re:\s*/i, "")}` : null;
-    const body = nudgeText({ channel: d.channel, contact_name: lead.contact_name, stage: d.stage, nudges_sent: d.nudges_sent, wholesale_link: settings.wholesale_link });
+    const body = nudgeText({ channel: d.channel, contact_name: lead.contact_name, stage: d.stage, nudges_sent: d.nudges_sent });
     const { error } = await db().from("drafts").insert({
       thread_id: d.thread_id, lead_id: d.lead_id, channel: d.channel, subject, body, created_by: "ai", kind: "nudge",
     });

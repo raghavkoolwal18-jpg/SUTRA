@@ -33,6 +33,11 @@ const checks = {
   mailbox_today: `select email, paused, today_cap, new_sent_today, followup_cap_today, followup_sent_today from sender_stats`,
   line_sheet_link: `select (value #>> '{}') like '%drive.google.com/file/d/%' as drive_link, (value #>> '{}') like '%1-UETCp5%' as new_sheet
     from settings where key = 'wholesale_link'`,
+  links_to_stores: `select (select count(*) from messages where direction = 'out' and status in ('queued','sending') and body ~* '(https?://|www\\.|wholesale_link)') as waiting_messages,
+    (select count(*) from drafts where status in ('waiting','approved','failed') and body ~* '(https?://|www\\.)') as waiting_drafts,
+    (select count(*) from sequence_steps where body_template ~* '(https?://|www\\.|wholesale_link)') as campaign_steps,
+    (select count(*) from settings where key in ('reply_templates','footer_text') and value::text ~* '(https?://|www\\.|wholesale_link)') as templates_footer,
+    (select count(*) from senders where signature ~* '(https?://|www\\.)') as signatures`,
   cron_jobs: `select jobname, schedule from cron.job where jobname like 'sutra-%' order by 1`,
   cap_ramp: `select value from settings where key in ('cap_ramp', 'wa_daily_cap')`,
   live_counts: `select live_counts() as v`,

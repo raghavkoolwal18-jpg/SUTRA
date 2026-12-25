@@ -215,7 +215,7 @@ async function previewCampaign({ p }: Ctx) {
   const senders = await must<{ id: string; email: string; display_name: string | null; signature: string | null }[]>(senderQuery.limit(10));
   const previews = sample.map((lead, i) => {
     const sender = senders.length ? senders[i % senders.length] : null;
-    const ctx = buildContext(lead, sender, { wholesale_link: settings.wholesale_link, owner_name: settings.owner_name });
+    const ctx = buildContext(lead, sender, { owner_name: settings.owner_name });
     return {
       lead: { id: lead.id, store_name: lead.store_name, contact_name: lead.contact_name, city: lead.city, country: lead.country, email: lead.email, instagram_handle: lead.instagram_handle, phone_e164: lead.phone_e164 },
       sender: sender?.email ?? null,

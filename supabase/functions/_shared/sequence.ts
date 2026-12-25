@@ -23,8 +23,8 @@ const OPENING_LINE_GAP_MS = 7_000;
 // Sender fields are filled in at send time, when the mailbox is known.
 const KEEP_SENDER = { display_name: "{sender_name}" };
 
-function senderSafeContext(lead: Lead, wholesale: string) {
-  const ctx = buildContext(lead, KEEP_SENDER, { wholesale_link: wholesale });
+function senderSafeContext(lead: Lead) {
+  const ctx = buildContext(lead, KEEP_SENDER);
   ctx.sender_first_name = "{sender_first_name}";
   return ctx;
 }
@@ -140,7 +140,7 @@ export async function scheduleDueSteps(limit = 200): Promise<{ queued: number; s
         aiReady = false;
       }
     }
-    const ctx = senderSafeContext(lead, settings.wholesale_link);
+    const ctx = senderSafeContext(lead);
     const row: Record<string, unknown> = {
       lead_id: lead.id,
       channel,

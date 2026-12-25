@@ -1,5 +1,6 @@
 // Email for Duet, as closely as it knows WhatsApp: every email that went out and what became of it, what
 // goes next, what bounced and why, and the owner's changes to an email before it leaves.
+import { refuseLinks } from "./nolinks.ts";
 import { db, maybe, must } from "./db.ts";
 import { type Actor, logEvent } from "./events.ts";
 import { HttpError } from "./http.ts";
@@ -106,6 +107,7 @@ export async function editQueuedEmail(p: { message_id: string; subject?: string;
   }
   if (p.body?.trim()) patch.body = p.body.trim().slice(0, 10_000);
   if (!Object.keys(patch).length) throw new HttpError(400, "Give a new subject or body");
+  refuseLinks(patch.subject as string, patch.body as string);
   const left = `${patch.subject ?? ""} ${patch.body ?? ""}`.match(/\{(?!sender_name\}|sender_first_name\})[a-z_]+\}/i);
   if (left) throw new HttpError(400, `${left[0]} would be sent as written. Put the real word there.`);
   const row = await maybe<Row>(db().from("messages").update(patch).eq("id", m.id as string).eq("status", "queued").select("id, lead_id, subject, body").maybeSingle());

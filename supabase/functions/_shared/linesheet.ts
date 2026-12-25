@@ -50,25 +50,20 @@ function firstName(contact: string | null | undefined): string | null {
 }
 
 /**
- * The standard answer to a store that replied, in Raghav's words. On WhatsApp it is the caption of the
- * PDF (attached in the chat by hand), so it has no link; by email the PDF is attached and the link added
- * in case their mail drops attachments.
+ * The standard answer to a store that replied, in Raghav's words. Never a link: the PDF is attached (by the
+ * app in an email, by hand in a WhatsApp chat, where this text is its caption).
  */
-export function lineSheetMessage(p: { channel: "email" | "whatsapp" | "instagram"; contact_name?: string | null; attach: boolean; link: string }): string {
+export function lineSheetMessage(p: { channel: "email" | "whatsapp" | "instagram"; contact_name?: string | null; attach: boolean }): string {
   const name = firstName(p.contact_name);
   if (p.channel === "email") {
     const intro = p.attach
-      ? `Thank you for your reply! I've attached the SUTRA wholesale line sheet (PDF) with our current silver designs and wholesale prices.${p.link ? `\n\nYou can also open it here: ${p.link}` : ""}`
-      : p.link
-      ? `Thank you for your reply! Here's the SUTRA wholesale line sheet with our current silver designs and wholesale prices: ${p.link}`
+      ? `Thank you for your reply! I've attached the SUTRA wholesale line sheet (PDF) with our current silver designs and wholesale prices.`
       : `Thank you for your reply! I'll share the SUTRA wholesale line sheet with our current silver designs and wholesale prices.`;
     return `${name ? `Hi ${name}` : "Hello"},\n\n${intro}\n\nWe also take custom orders. More designs are launching soon and we'll keep updating it, so just reply here if you'd like to see what's new, or if you have any questions on designs, quantities or shipping.`;
   }
   const hi = name ? `Hi ${name}!` : "Hi!";
   const sheet = p.attach
     ? `Here's the SUTRA wholesale line sheet with our current silver designs and wholesale prices.`
-    : p.link
-    ? `Here's the SUTRA wholesale line sheet with our current silver designs and wholesale prices: ${p.link}`
     : `Thank you! I'll share the SUTRA wholesale line sheet with our current silver designs and wholesale prices.`;
   return `${hi} ${sheet}\nWe also take custom orders. More designs are launching soon and we'll keep updating this, so just message us here if you'd like to see what's new. If you'd rather talk, feel free to call us on this number anytime.`;
 }

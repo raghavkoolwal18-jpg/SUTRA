@@ -15,7 +15,7 @@ export function Content({ st }: { st: Any }) {
       <Group title="In the email" className="space-y-4 py-4">
         <TextSetting label="Your name (signs the emails)" value={s.owner_name} onSave={(v) => put("owner_name", v.trim())} />
         <TextSetting label="Footer" area rows={4} value={s.footer_text} onSave={(v) => put("footer_text", v)} />
-        <TextSetting label="Wholesale page link" value={s.wholesale_link} onSave={(v) => put("wholesale_link", v.trim())} placeholder="https://…" hint="Goes in wherever a message says {wholesale_link}." />
+        <TextSetting label="Line sheet PDF (Google Drive link)" value={s.wholesale_link} onSave={(v) => put("wholesale_link", v.trim())} placeholder="https://…" hint="The app takes the PDF from here and attaches it. The link itself is never sent to a store." />
       </Group>
       <Group title="Behind the scenes" className="divide-y divide-line">
         <div className="py-4"><TextSetting label="One-click unsubscribe address" value={s.unsubscribe_mailto} onSave={(v) => put("unsubscribe_mailto", v.trim())} placeholder="mailto:optout@sutrajewels.in?subject=unsubscribe" hint="Mail apps show an unsubscribe button with it. Must start with mailto:" /></div>
@@ -40,7 +40,7 @@ export function QuickReplies({ st }: { st: Any }) {
   };
   return (
     <Section title="Quick replies" sub="Ready answers. One tap fills the reply box in the Inbox."
-      more={<>Useful when Duet and the backup are both off. <Code>{"{first_name}"}</Code>, <Code>{"{store}"}</Code>, <Code>{"{city}"}</Code> and <Code>{"{wholesale_link}"}</Code> are filled in for you.</>}>
+      more={<>Useful when Duet and the backup are both off. <Code>{"{first_name}"}</Code>, <Code>{"{store}"}</Code> and <Code>{"{city}"}</Code> are filled in for you.</>}>
       {list.length === 0
         ? <Card><Empty icon={<MessageSquareText className="size-6" />} title="No quick replies yet" sub="Save the answers you type most often." action={<Button variant="primary" onClick={add}><Plus className="size-4" />Add a quick reply</Button>} /></Card>
         : <>

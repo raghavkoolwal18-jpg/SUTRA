@@ -16,7 +16,7 @@ const StatusBadge = ({ status }: { status: string }) => <Badge tone={STATUS[stat
 const DuetBadge = () => <Badge tone="maroon"><Bot className="size-3" />By Duet</Badge>;
 const MERGE: [string, string][] = [
   ["first_name", "first name"], ["store", "store name"], ["city", "city"], ["country", "country"], ["custom_line", "own line for this store"], ["segment", "segment"],
-  ["sender_name", "your name"], ["sender_first_name", "your first name"], ["wholesale_link", "wholesale link"],
+  ["sender_name", "your name"], ["sender_first_name", "your first name"],
 ];
 const FIELD = Object.fromEntries(MERGE);
 const isSoft = (m: string) => m.includes("keep the first email under");

@@ -498,7 +498,7 @@ function Composer({ thread, lead, windows, onSent, hasDraft }: { thread: Thread;
   const status = useStatus();
   const templates = (status.data?.settings?.reply_templates ?? []) as { id: string; label: string; body: string }[];
   const useTemplate = (text: string) => {
-    const filled = fillTemplate(text, lead, { wholesale_link: status.data?.settings?.wholesale_link });
+    const filled = fillTemplate(text, lead);
     setBody((b) => (b.trim() ? `${b.trimEnd()}\n\n${filled}` : filled));
   };
   const gen = useMutation({

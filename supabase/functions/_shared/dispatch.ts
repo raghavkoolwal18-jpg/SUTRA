@@ -1,4 +1,5 @@
 // The senders: one email per mailbox per gap (7–16 min), WhatsApp templates through the Cloud API.
+import { withoutLinks } from "./nolinks.ts";
 import { cannotTakeMail } from "./verify.ts";
 import { db, must } from "./db.ts";
 import { logEvent } from "./events.ts";
@@ -84,7 +85,7 @@ export async function dispatchEmail(budgetMs = 100_000): Promise<{ sent: number;
     const fillSender = (t: string) =>
       t.replace(/\{sender_name\}/gi, senderName).replace(/\{sender_first_name\}/gi, senderName.split(/\s+/)[0]);
     const subject = fillSender(msg.subject ?? "");
-    const bodyText = withFooter(fillSender(msg.body ?? ""), full.signature, settings.footer_text);
+    const bodyText = withoutLinks(withFooter(fillSender(msg.body ?? ""), full.signature, settings.footer_text));
     const unsubscribe = settings.unsubscribe_mailto?.startsWith("mailto:")
       ? `<${settings.unsubscribe_mailto}>`
       : `<mailto:${sender.email}?subject=unsubscribe>`;

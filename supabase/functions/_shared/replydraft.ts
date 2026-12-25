@@ -46,7 +46,7 @@ export async function draftAnswer(p: { leadId: string; channel: Channel; threadI
     ? await maybe<{ subject: string | null }>(db().from("threads").select("subject").eq("id", p.threadId).maybeSingle())
     : null;
   const subject = p.channel === "email" ? `Re: ${(thread?.subject ?? "SUTRA wholesale").replace(/^re:\s*/i, "")}` : null;
-  const body = lineSheetMessage({ channel: p.channel, contact_name: lead.contact_name, attach, link: settings.wholesale_link });
+  const body = lineSheetMessage({ channel: p.channel, contact_name: lead.contact_name, attach });
   const row = await must<{ id: string }>(db().from("drafts").insert({
     thread_id: p.threadId, lead_id: lead.id, channel: p.channel, subject, body, created_by: "auto", attach_line_sheet: attach,
   }).select("id").single());

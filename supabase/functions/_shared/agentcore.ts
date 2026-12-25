@@ -1,5 +1,6 @@
 // Operations shared by the agent REST API and the Claude/Duet connector (MCP).
 // Each one enforces the same rules: caps, do-not-contact, the owner's approval for launches.
+import { refuseLinks } from "./nolinks.ts";
 import { CLASSES } from "./ai.ts";
 import { db, maybe, must } from "./db.ts";
 import { DEFAULT_STEPS, type StepInput } from "./defaults.ts";
@@ -371,6 +372,7 @@ export async function skipQueued(messageId: string, actor: Actor): Promise<Row> 
 
 export async function createDraft(p: { thread_id?: string; lead_id?: string; channel?: string; body: string; subject?: string; attach_line_sheet?: boolean }, actor: Actor): Promise<Row> {
   if (!p.body?.trim()) throw new HttpError(400, "body is required");
+  refuseLinks(p.body, p.subject);
   let leadId = p.lead_id ? uuid(p.lead_id, "lead_id") : null;
   let channel = p.channel ? asChannel(p.channel) : null;
   let threadId: string | null = null;
