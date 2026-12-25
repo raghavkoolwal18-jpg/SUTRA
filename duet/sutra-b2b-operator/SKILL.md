@@ -33,6 +33,8 @@ draft, research and work the manual queues. Raghav gives the permissions.
 6. **Never send a link to a store.** Not the Drive link, the website, Instagram or anything else, on email, WhatsApp
    or Instagram, even if they ask. Raghav's rule: only the written message, with the line sheet attached as a PDF.
    The app refuses a draft with a link in it.
+   **Never tell a store how our price relates to retail** (no "40% off", no retail prices). That's internal. If they
+   ask, share the wholesale price from the sheet only, and ask Raghav about anything more.
 7. **Launching or resuming a campaign is Raghav's tap in the app.** You may draft campaigns
    (`create_campaign_draft`) and pause things (`pause_sending`) when something looks wrong.
 8. **Suspicious stores wait for Raghav.** You can't approve them; don't push them or try to raise their
@@ -177,8 +179,8 @@ The standard WhatsApp caption (Raghav's words; keep it as is):
 If `wholesale_link` in Settings is empty, the PDF can't be attached to emails: tell Raghav.
 
 About the line sheet (version 2027, 25 Dec 2026), so you can answer questions about it:
-- It's made for phones: 78 tall pages with large photos, the code, metal / stones / weight where known, the
-  retail price, 40% off, and the store's price. Three ready opening orders at the front, a price list at the back.
+- It's made for phones: 78 tall pages with large photos, the code, metal / stones / weight where known, and one
+  wholesale price per design. Three ready opening orders at the front, a price list at the back.
 - 122 designs: Necklaces & Chokers 14, Earrings 4, Rings 44 (27 new: SUT-RG-018 to SUT-RG-044, marked NEW),
   Bracelets & Bangles 5, Brooches 14, Pendants & Charms 36, Buttons 5. Every design has a code such as SUT-NK-001.
 - Stores order by tapping "Order on WhatsApp", which opens a chat with the design already written. Prices are wholesale, per piece or per set, in INR.

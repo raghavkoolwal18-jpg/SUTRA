@@ -21,7 +21,7 @@ export const DEFAULT_STEPS: StepInput[] = [
 
 I'm {sender_first_name} from SUTRA in Johari Bazar, Jaipur. We make 925 silver jewellery by hand: Kundan, Polki, Jadau and Meenakari.
 
-We have 122 designs, including 27 new gemstone rings. Your wholesale price is 40% below retail on every piece.
+We have 122 designs, including 27 new gemstone rings, each with its wholesale price in our line sheet.
 
 Shall I send the line sheet for {store}?`,
   },

@@ -31,7 +31,7 @@ const checks = {
     where status = 'active' and chat_step = 4 and chat_due_at is not null group by 1 order by 1 limit 15`,
   queued_by_kind: `select channel, kind, count(*) from messages where direction = 'out' and status = 'queued' group by 1, 2 order by 1, 2`,
   mailbox_today: `select email, paused, today_cap, new_sent_today, followup_cap_today, followup_sent_today from sender_stats`,
-  line_sheet_link: `select (value #>> '{}') like '%drive.google.com/file/d/%' as drive_link, (value #>> '{}') like '%1-UETCp5%' as new_sheet
+  line_sheet_link: `select (value #>> '{}') like '%drive.google.com/file/d/%' as drive_link, (value #>> '{}') like '%1fv-6UYd%' as new_sheet
     from settings where key = 'wholesale_link'`,
   links_to_stores: `select (select count(*) from messages where direction = 'out' and status in ('queued','sending') and body ~* '(https?://|www\\.|wholesale_link)') as waiting_messages,
     (select count(*) from drafts where status in ('waiting','approved','failed') and body ~* '(https?://|www\\.)') as waiting_drafts,
@@ -43,6 +43,10 @@ const checks = {
     (select count(*) from messages where status = 'queued' and channel = 'email' and body ilike '%trial%') as waiting_emails,
     (select count(*) from messages where status = 'queued' and channel = 'whatsapp' and body ilike '%trial%') as waiting_whatsapp,
     (select count(*) from messages where status = 'queued' and channel = 'email' and body like '%one last idea for%') as waiting_new_wording`,
+  discount_line: `select (select count(*) from sequence_steps where body_template ~* '(40 ?%|retail)') as steps, (select count(*) from messages where direction = 'out' and status = 'queued' and body ~* '(40 ?%|retail)') as waiting,
+    (select count(*) from messages where direction = 'out' and status = 'queued' and body like '%each with its wholesale price%') as waiting_new,
+    (select count(*) from drafts where status in ('waiting','approved','failed') and body ~* '(40 ?%|retail)') as drafts,
+    (select count(*) from settings where key in ('ai','reply_templates') and value::text ~* '(40 ?%|below retail|off retail)') as settings`,
   cron_jobs: `select jobname, schedule from cron.job where jobname like 'sutra-%' order by 1`,
   cap_ramp: `select value from settings where key in ('cap_ramp', 'wa_daily_cap')`,
   live_counts: `select live_counts() as v`,
