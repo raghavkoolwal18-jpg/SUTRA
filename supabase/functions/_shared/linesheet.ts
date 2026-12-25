@@ -5,7 +5,7 @@ import { MOCK_PROVIDERS } from "./env.ts";
 import type { MailAttachment } from "./mail/types.ts";
 import type { Settings } from "./settings.ts";
 
-export const LINE_SHEET_NAME = "SUTRA_Wholesale_Line_Sheet_2026.pdf";
+export const LINE_SHEET_NAME = "SUTRA_Wholesale_Line_Sheet_2027.pdf";
 /** Stages at which a store already has the line sheet (or is past needing it). */
 export const HAS_LINE_SHEET = ["line_sheet_sent", "trial_order", "ordered", "reordered"];
 
