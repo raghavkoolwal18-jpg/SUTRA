@@ -114,8 +114,10 @@ for (const [name, q] of Object.entries(checks)) {
   const flat = (r) => (Array.isArray(r) ? r.map((x) => (Array.isArray(x) ? x.join("") : x)) : r);
   const spf = async (n, depth = 0) => {
     const rec = [].concat(flat(await ask("resolveTxt", n))).find((t) => /^v=spf1/i.test(t)) ?? "none";
-    console.log(`${"  ".repeat(depth + 1)}${n}: ${rec.slice(0, 400)}`);
-    if (depth < 2) for (const m of rec.matchAll(/(?:include:|redirect=)(\S+)/g)) await spf(m[1], depth + 1);
+    const ips = (rec.match(/ip[46]:/g) ?? []).length;
+    // 40.107.* is where Microsoft 365 sends from.
+    console.log(`${"  ".repeat(depth + 1)}${n}: ${rec.replace(/ip[46]:\S+ ?/g, "")}(${ips} ranges${/ip4:40\.(107|92)\./.test(rec) ? ", Microsoft 365 among them" : ""})`);
+    if (depth < 9) for (const m of rec.matchAll(/(?:include:|redirect=)(\S+)/g)) await spf(m[1], depth + 1);
   };
   console.log("\n== sending_domain_dns\n SPF");
   await spf(d);
