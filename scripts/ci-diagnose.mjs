@@ -105,3 +105,24 @@ for (const [name, q] of Object.entries(checks)) {
   for (const r of body?.result ?? []) console.log(String(r.event_message).replace(/\s+/g, " ").slice(-110));
   if (body?.error) console.log(JSON.stringify(body.error).slice(0, 200));
 }
+
+// The sending domain's public DNS, looked up from here: is every email signed and allowed?
+{
+  const { promises: dns } = await import("node:dns");
+  const ask = async (f, n) => { try { return await dns[f](n); } catch (e) { return e.code; } };
+  const [d] = [].concat(await sql(`select domain from domains order by is_primary desc nulls last limit 1`)).map((r) => r.domain);
+  const flat = (r) => (Array.isArray(r) ? r.map((x) => (Array.isArray(x) ? x.join("") : x)) : r);
+  const spf = async (n, depth = 0) => {
+    const rec = [].concat(flat(await ask("resolveTxt", n))).find((t) => /^v=spf1/i.test(t)) ?? "none";
+    console.log(`${"  ".repeat(depth + 1)}${n}: ${rec.slice(0, 400)}`);
+    if (depth < 2) for (const m of rec.matchAll(/(?:include:|redirect=)(\S+)/g)) await spf(m[1], depth + 1);
+  };
+  console.log("\n== sending_domain_dns\n SPF");
+  await spf(d);
+  console.log(" DMARC", String(flat(await ask("resolveTxt", `_dmarc.${d}`))).replace(/mailto:[^@;,]+@/g, "mailto:(hidden)@"));
+  for (const sel of ["selector1", "selector2"]) {
+    console.log(` DKIM ${sel}`, await ask("resolveCname", `${sel}._domainkey.${d}`), /p=\w/.test(String(flat(await ask("resolveTxt", `${sel}._domainkey.${d}`)))) ? "key found" : "NO KEY");
+  }
+  const mx = await ask("resolveMx", d);
+  console.log(" MX", JSON.stringify(mx));
+}
