@@ -19,9 +19,9 @@ export const DEFAULT_STEPS: StepInput[] = [
 
 {custom_line}
 
-I'm {sender_first_name} from SUTRA in Johari Bazar, Jaipur. We make 925 silver jewellery by hand: Kundan, Polki, Jadau and Meenakari.
+I'm {sender_first_name} from SUTRA in Johari Bazar, Jaipur. We make jewellery by hand in 925 silver, with a small 22kt gold collection: Kundan, Polki, Jadau and Meenakari.
 
-We have 122 designs, each with its wholesale price in our line sheet.
+We have 130 designs, each with its wholesale price in our line sheet.
 
 Shall I send the line sheet for {store}?`,
   },

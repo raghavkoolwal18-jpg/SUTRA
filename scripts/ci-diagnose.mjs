@@ -31,7 +31,7 @@ const checks = {
     where status = 'active' and chat_step = 4 and chat_due_at is not null group by 1 order by 1 limit 15`,
   queued_by_kind: `select channel, kind, count(*) from messages where direction = 'out' and status = 'queued' group by 1, 2 order by 1, 2`,
   mailbox_today: `select email, paused, today_cap, new_sent_today, followup_cap_today, followup_sent_today from sender_stats`,
-  line_sheet_link: `select (value #>> '{}') like '%drive.google.com/file/d/%' as drive_link, (value #>> '{}') like '%1fv-6UYd%' as new_sheet
+  line_sheet_link: `select (value #>> '{}') like '%drive.google.com/file/d/%' as drive_link, (value #>> '{}') like '%1lwGIvda%' as new_sheet
     from settings where key = 'wholesale_link'`,
   links_to_stores: `select (select count(*) from messages where direction = 'out' and status in ('queued','sending') and body ~* '(https?://|www\\.|wholesale_link)') as waiting_messages,
     (select count(*) from drafts where status in ('waiting','approved','failed') and body ~* '(https?://|www\\.)') as waiting_drafts,
@@ -47,7 +47,9 @@ const checks = {
     (select count(*) from settings where key = 'ai' and value::text ~* '(low minimum trial|small trial)') as ai_notes_with_trial,
     (select count(*) from drafts where status in ('waiting','approved') and body ilike '%trial%') as drafts_with_trial,
     (select count(*) from messages where direction = 'out' and status = 'queued' and body ~* '27 new') + (select count(*) from sequence_steps where body_template ~* '27 new') as ring_count_left,
-    (select count(*) from messages where direction = 'out' and status = 'queued' and body like '%122 designs, each with%') as ring_count_removed`,
+    (select count(*) from messages where direction = 'out' and status = 'queued' and body like '%130 designs%') as with_130_designs,
+    (select count(*) from messages where direction = 'out' and status = 'queued' and body ~ '(122 designs|current silver designs|these pieces are made)') + (select count(*) from sequence_steps where body_template ~ '(122 designs|these pieces are made)') + (select count(*) from drafts where status = 'waiting' and body ~ '(122 designs|current silver designs)') as old_wording_left,
+    (select value->>'brand_brief' like '%22kt gold collection%' from settings where key = 'ai') as ai_notes_know_gold`,
   discount_line: `select (select count(*) from sequence_steps where body_template ~* '(40 ?%|retail)') as steps, (select count(*) from messages where direction = 'out' and status = 'queued' and body ~* '(40 ?%|retail)') as waiting,
     (select count(*) from messages where direction = 'out' and status = 'queued' and body like '%each with its wholesale price%') as waiting_new,
     (select count(*) from drafts where status in ('waiting','approved','failed') and body ~* '(40 ?%|retail)') as drafts,

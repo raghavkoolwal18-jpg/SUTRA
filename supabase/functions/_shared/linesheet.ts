@@ -5,7 +5,7 @@ import { MOCK_PROVIDERS } from "./env.ts";
 import type { MailAttachment } from "./mail/types.ts";
 import type { Settings } from "./settings.ts";
 
-export const LINE_SHEET_NAME = "SUTRA_Wholesale_Line_Sheet_2027.pdf";
+export const LINE_SHEET_NAME = "SUTRA_Line_Sheet_2027.pdf";
 /** Stages at which a store already has the line sheet (or is past needing it). */
 export const HAS_LINE_SHEET = ["line_sheet_sent", "trial_order", "ordered", "reordered"];
 
@@ -57,13 +57,13 @@ export function lineSheetMessage(p: { channel: "email" | "whatsapp" | "instagram
   const name = firstName(p.contact_name);
   if (p.channel === "email") {
     const intro = p.attach
-      ? `Thank you for your reply! I've attached the SUTRA wholesale line sheet (PDF) with our current silver designs and wholesale prices.`
-      : `Thank you for your reply! I'll share the SUTRA wholesale line sheet with our current silver designs and wholesale prices.`;
+      ? `Thank you for your reply! I've attached the SUTRA wholesale line sheet (PDF) with our current designs and wholesale prices.`
+      : `Thank you for your reply! I'll share the SUTRA wholesale line sheet with our current designs and wholesale prices.`;
     return `${name ? `Hi ${name}` : "Hello"},\n\n${intro}\n\nWe also take custom orders. More designs are launching soon and we'll keep updating it, so just reply here if you'd like to see what's new, or if you have any questions on designs, quantities or shipping.`;
   }
   const hi = name ? `Hi ${name}!` : "Hi!";
   const sheet = p.attach
-    ? `Here's the SUTRA wholesale line sheet with our current silver designs and wholesale prices.`
-    : `Thank you! I'll share the SUTRA wholesale line sheet with our current silver designs and wholesale prices.`;
+    ? `Here's the SUTRA wholesale line sheet with our current designs and wholesale prices.`
+    : `Thank you! I'll share the SUTRA wholesale line sheet with our current designs and wholesale prices.`;
   return `${hi} ${sheet}\nWe also take custom orders. More designs are launching soon and we'll keep updating this, so just message us here if you'd like to see what's new. If you'd rather talk, feel free to call us on this number anytime.`;
 }
