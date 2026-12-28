@@ -64,6 +64,12 @@ const checks = {
     substring(error from '[45]\\.[0-9]+\\.[0-9]+') as code, case when error ~* 'not (exist|found)|unknown|no such|invalid|unavailable|disabled' then 'address problem'
     when error ~* 'full|quota' then 'inbox full' when error ~* 'denied|policy|block|spam|reject' then 'refused' else 'other' end as reason
     from messages where channel = 'email' and status = 'bounced' order by sent_at desc limit 8`,
+  sending_domain: `select spf_ok, dkim_ok, dmarc_ok, mx_ok, last_dns_check_at, dns_details->>'dkim_selector' as dkim, substring(dns_details->>'dmarc' from 'p=[a-z]+') as dmarc_policy,
+    dns_details->>'dmarc' ~ 'rua=' as dmarc_reports, dns_details->>'spf' ~ 'include:spf.protection.outlook.com' as spf_microsoft, right(dns_details->>'spf', 4) as spf_end from domains`,
+  written_again_after_bounce: `select (select count(*) from messages b where b.channel = 'email' and b.status = 'bounced') as bounced,
+    (select count(*) from messages b where b.channel = 'email' and b.status = 'bounced' and exists (select 1 from messages a where a.channel = 'email' and a.status = 'bounced' and lower(a.to_address) = lower(b.to_address) and a.sent_at < b.sent_at)) as second_bounce_same_address,
+    (select count(*) from messages q join leads l on l.id = q.lead_id where q.channel = 'email' and q.status = 'queued' and l.email_status in ('ok','catch_all') and exists (select 1 from messages a where a.channel = 'email' and a.status = 'bounced' and lower(a.to_address) = lower(q.to_address))) as waiting_to_bounced_address,
+    (select count(*) from messages where channel = 'email' and direction = 'out' and sent_at > now() - interval '30 days' and body like '%{sender_%') as sent_with_blank_name`,
   gap_next: `select value from settings where key = 'warmup_gap_next'`,
   nudges: `select kind, status, count(*) from drafts group by 1, 2 order by 1, 2`,
   queued: `select channel, step_no, count(*) from messages where direction = 'out' and status = 'queued' group by 1, 2 order by 1, 2`,
