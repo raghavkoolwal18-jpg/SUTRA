@@ -36,9 +36,26 @@ async function domainTakesMail(domain: string): Promise<boolean> {
   // 0 = answered, 3 = no such domain. Anything else is a DNS fault, not an answer about the store.
   if (body.Status !== 0 && body.Status !== 3) throw new Error(`DNS lookup failed (status ${body.Status})`);
   // "0 ." is how a domain says it takes no mail at all.
-  const ok = (body.Answer ?? []).some((a: { type: number; data?: string }) => a.type === 15 && !/^\d+\s+\.$/.test((a.data ?? "").trim()));
+  const hosts = (body.Answer ?? []).filter((a: { type: number }) => a.type === 15)
+    .map((a: { data?: string }) => (a.data ?? "").trim().split(/\s+/)[1]?.replace(/\.$/, "") ?? "").filter(Boolean);
+  const ok = (await Promise.all(hosts.slice(0, 5).map(hasAddress))).some(Boolean);
   mxCache.set(domain, ok);
   return ok;
+}
+
+/** An old shop may still name a mail server that no longer exists: every email to it bounces after a day. */
+async function hasAddress(host: string): Promise<boolean> {
+  for (const type of ["A", "AAAA"]) {
+    const res = await fetch(`https://dns.google/resolve?name=${encodeURIComponent(host)}&type=${type}`, {
+      headers: { Accept: "application/dns-json" },
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!res.ok) return true; // no answer about the server: don't hold it against the store
+    const body = await res.json();
+    if (body.Status !== 0 && body.Status !== 3) return true;
+    if ((body.Answer ?? []).some((a: { type: number }) => a.type === 1 || a.type === 28)) return true;
+  }
+  return false;
 }
 
 /** Last look before an email goes out: true only when the domain surely has no mail server. */

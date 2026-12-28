@@ -113,3 +113,8 @@ export function lintStep(step: { step_no: number; channel: string; subject_templ
   if (unknown.length) issues.push(`Step ${step.step_no}: unknown merge field(s) ${[...new Set(unknown)].map((k) => `{${k}}`).join(", ")}`);
   return issues;
 }
+
+/** The mailbox's own name goes in last, when the mailbox is known (or for showing a waiting email as it will read). */
+export function fillSender(text: string, senderName: string): string {
+  return text.replace(/\{sender_name\}/gi, senderName).replace(/\{sender_first_name\}/gi, senderName.split(/\s+/)[0]);
+}

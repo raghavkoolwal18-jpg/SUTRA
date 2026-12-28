@@ -5,7 +5,8 @@ import { db, must } from "./db.ts";
 import { logEvent } from "./events.ts";
 import { pauseSender } from "./health.ts";
 import { MailAuthError, MailSendError, sendEmail } from "./mail/index.ts";
-import { withFooter } from "./merge.ts";
+import { refusedUs } from "./mail/parse.ts";
+import { fillSender, withFooter } from "./merge.ts";
 import { notify } from "./notify.ts";
 import { getSettings, setSetting } from "./settings.ts";
 import type { Message } from "./types.ts";
@@ -35,6 +36,15 @@ const MAX_ATTEMPTS = 3;
 
 function gapMinutes(min: number, max: number): number {
   return min + Math.random() * Math.max(0, max - min);
+}
+
+/** Has this address already sent an email back for good? (A full inbox, or a refusal of our own mailbox, doesn't count.) */
+async function bouncedBefore(address: string): Promise<boolean> {
+  const rows = await must<{ error: string | null }[]>(
+    db().from("messages").select("error").eq("channel", "email").eq("direction", "out").eq("status", "bounced")
+      .ilike("to_address", address.trim().replace(/[\\%_]/g, "\\$&")).limit(20),
+  );
+  return rows.some((m) => !/^soft\b/.test(m.error ?? "") && !refusedUs(m.error ?? ""));
 }
 
 export async function dispatchEmail(budgetMs = 100_000): Promise<{ sent: number; failed: number; reason?: string }> {
@@ -68,11 +78,14 @@ export async function dispatchEmail(budgetMs = 100_000): Promise<{ sent: number;
     }
 
     // Checked again right before sending: a domain with no mail server would only bounce.
-    if (msg.to_address && await cannotTakeMail(msg.to_address)) {
+    const dead = !msg.to_address ? null
+      : await bouncedBefore(msg.to_address) ? "Not sent: an earlier email to this address bounced"
+      : await cannotTakeMail(msg.to_address) ? "Not sent: this store's domain has no mail server" : null;
+    if (dead) {
       await must(db().rpc("set_email_status", { p_kind: "lead", p_id: msg.lead_id, p_status: "invalid" }));
-      await must(db().from("messages").update({ status: "failed", error: "Not sent: this store's domain has no mail server" }).eq("id", msg.id));
+      await must(db().from("messages").update({ status: "failed", error: dead }).eq("id", msg.id));
       await db().from("senders").update({ next_send_at: new Date().toISOString() }).eq("id", sender.id);
-      await logEvent("email_not_sent", "system", { message_id: msg.id, reason: "no mail server" }, msg.lead_id);
+      await logEvent("email_not_sent", "system", { message_id: msg.id, reason: dead }, msg.lead_id);
       failed++;
       continue;
     }
@@ -82,10 +95,8 @@ export async function dispatchEmail(budgetMs = 100_000): Promise<{ sent: number;
     );
     const senderName = full.display_name || settings.owner_name || "Raghav";
     // Lead fields were merged when the step was queued; only the sender's name is filled in now.
-    const fillSender = (t: string) =>
-      t.replace(/\{sender_name\}/gi, senderName).replace(/\{sender_first_name\}/gi, senderName.split(/\s+/)[0]);
-    const subject = fillSender(msg.subject ?? "");
-    const bodyText = withoutLinks(withFooter(fillSender(msg.body ?? ""), full.signature, settings.footer_text));
+    const subject = fillSender(msg.subject ?? "", senderName);
+    const bodyText = withoutLinks(withFooter(fillSender(msg.body ?? "", senderName), full.signature, settings.footer_text));
     const unsubscribe = settings.unsubscribe_mailto?.startsWith("mailto:")
       ? `<${settings.unsubscribe_mailto}>`
       : `<mailto:${sender.email}?subject=unsubscribe>`;

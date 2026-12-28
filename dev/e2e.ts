@@ -718,6 +718,8 @@ section("Bounces: read once, and one refusal doesn't stop the mailbox");
   const box = await sb.from("senders").select("paused").eq("id", sender.data!.id).single();
   check("the same report read twice marks one email, and a 'delivered' notice none", after.data?.filter((m) => m.status === "bounced").length === 1 && after.data?.every((m) => m.status !== "received"), after.data);
   check("one store's refusal doesn't stop the mailbox", box.data?.paused === false, box.data);
+  const refused = await sb.from("leads").select("email_status").eq("id", rl.data!.id).single();
+  check("a store that refused our email isn't emailed again", refused.data?.email_status === "invalid", refused.data);
 }
 
 // ---------------------------------------------------------------------------
@@ -825,6 +827,16 @@ section("Emails that would hurt us never leave");
   const row = await one(dead);
   const lead = (await sb.from("leads").select("email_status").eq("id", b).single()).data!;
   check("a store whose domain has no mail server is skipped, not bounced", row.status === "failed" && /no mail server/.test(row.error ?? "") && lead.email_status === "invalid", { row, lead });
+  // An address that already bounced but was marked fine again: checked once more right before sending.
+  const twin = (await sb.from("leads").select("id").eq("store_name", "Refusing Jewels").single()).data!.id as string;
+  for (const email of ["other@refusing.example.in", "owner@refusing.example.in"]) await sb.from("leads").update({ email }).eq("id", twin);
+  await app("run_job", { job: "verify-emails" });
+  const again = await put(twin, "Owner@Refusing.example.in", "followup", "Hello, I'm {sender_first_name}");
+  const shown = (await tool("email_report", { full_text: true })).data.next.find((m: any) => m.message_id === again);
+  check("a waiting email is shown with the sender's name filled in", !!shown && /I'm \w+/.test(shown.text) && !/\{/.test(shown.text), shown);
+  await turn();
+  const twice = await one(again);
+  check("an address that bounced once is never written to again", twice.status === "failed" && /earlier email to this address bounced/.test(twice.error ?? ""), twice);
   await sb.from("senders").update({ followup_cap: cap }).eq("id", sender.data!.id);
 }
 

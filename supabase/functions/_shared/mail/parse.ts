@@ -32,6 +32,9 @@ export function isChatGreeting(text: string): boolean {
 const BOUNCE_FROM = /^(mailer-daemon|postmaster|mail-daemon|microsoftexchange[0-9a-f]+)@/i;
 const BOUNCE_SUBJECT = /(undeliver|delivery status notification|delivery (has )?fail|returned mail|failure notice|mail delivery (failed|subsystem)|non-?delivery|could not be delivered|message not delivered|address not found)/i;
 
+/** Did the server refuse us (a block list, our reputation) rather than this address? */
+export const refusedUs = (error: string) => SENDER_CODE.test(error) || SENDER_TEXT.test(error);
+
 export interface BounceInfo {
   recipients: string[];
   statusCode: string | null;
@@ -51,7 +54,7 @@ const URLS = /\bhttps?:\/\/\S+/gi;
 
 const SENDER_CODE = /(?<![\d.])(?:5\.1\.8|5\.7\.(?:50[1-9]|51[0-2]|705|708|750))(?!\.?\d)/;
 const SENDER_TEXT = /spamhaus|(?:black|block)[ -]?list|\breputation\b|banned sending|suspected of sending spam/i;
-const HARD_TEXT = /does(?: not|n['’]t) exist|no such (?:user|recipient|mailbox)|(?:user|recipient|mailbox) unknown|unknown (?:user|recipient)|address not found|recipient ?not ?found|(?:was|could)(?: not|n['’]t)(?: be)? found|not found by smtp address lookup|invalid recipient|account (?:has been |is )?disabled/i;
+const HARD_TEXT = /does(?: not|n['’]t) exist|no such (?:user|recipient|mailbox)|(?:user|recipient|mailbox) unknown|unknown (?:user|recipient)|address not found|recipient ?not ?found|(?:was|could)(?: not|n['’]t)(?: be)? found|not found by smtp address lookup|invalid recipient|account (?:has been |is )?disabled|relay(?:ing)? (?:access )?(?:denied|not permitted|not allowed)|unable to relay/i;
 const SOFT_TEXT = /temporar|mailbox (?:is )?full|quota|try again later|deferred/i;
 const BLOCK_TEXT = /blocked|spam|policy|access denied/i;
 

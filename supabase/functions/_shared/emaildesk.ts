@@ -4,6 +4,7 @@ import { refuseLinks } from "./nolinks.ts";
 import { db, maybe, must } from "./db.ts";
 import { type Actor, logEvent } from "./events.ts";
 import { HttpError } from "./http.ts";
+import { fillSender } from "./merge.ts";
 import { getSettings } from "./settings.ts";
 
 type Row = Record<string, unknown>;
@@ -27,7 +28,7 @@ export async function emailReport(range: EmailRange = "today", withText = false)
   const lead = "leads!inner(store_name, city, country, stage, do_not_contact, email_status, fit_score)";
   const [settings, boxes, sent, failed, inbound, queued] = await Promise.all([
     getSettings(),
-    must<Row[]>(db().from("sender_stats").select("id, email, paused, pause_reason, token_status, today_cap, new_sent_today, followup_cap_today, followup_sent_today, next_send_at, last_polled_at, bounces_last100, sends_last100, min_gap_minutes, max_gap_minutes, cold_enabled")),
+    must<Row[]>(db().from("sender_stats").select("id, email, display_name, paused, pause_reason, token_status, today_cap, new_sent_today, followup_cap_today, followup_sent_today, next_send_at, last_polled_at, bounces_last100, sends_last100, min_gap_minutes, max_gap_minutes, cold_enabled")),
     must<Row[]>(db().from("messages").select(`id, lead_id, kind, step_no, to_address, from_address, subject, body, status, error, sent_at, attach_line_sheet, ${lead}`)
       .eq("channel", "email").eq("direction", "out").gte("sent_at", from).lt("sent_at", to).order("sent_at", { ascending: false }).limit(300)),
     must<Row[]>(db().from("messages").select(`id, lead_id, to_address, subject, error, created_at, ${lead}`)
@@ -38,6 +39,8 @@ export async function emailReport(range: EmailRange = "today", withText = false)
       .eq("channel", "email").eq("direction", "out").eq("status", "queued").eq("leads.do_not_contact", false).in("leads.email_status", ["ok", "catch_all"])
       .order("scheduled_for").limit(1000)),
   ]);
+  // The name is filled in when an email leaves; a waiting one is shown as the store will read it.
+  const name = String(boxes.find((b) => b.cold_enabled)?.display_name || settings.owner_name || "Raghav");
   const store = (m: Row) => {
     const l = m.leads as Row;
     return { store: l.store_name, city: l.city, country: l.country };
@@ -82,7 +85,7 @@ export async function emailReport(range: EmailRange = "today", withText = false)
     failed: failed.map((m) => ({ message_id: m.id, ...store(m), to: m.to_address, subject: m.subject, why: clip(m.error, 240) })),
     replies: real.map((m) => ({ message_id: m.id, lead_id: m.lead_id, ...store(m), at: time(m.received_at), wants: m.summary || clip(m.body, 160), text: text(m.body), type: m.classification })),
     automatic_replies: auto.map((m) => ({ ...store(m), at: time(m.received_at), text: clip(m.body, 120) })),
-    next: ready.slice(0, 20).map((m) => ({ message_id: m.id, lead_id: m.lead_id, ...store(m), to: m.to_address, type: word(m.kind), subject: m.subject, text: text(m.body) })),
+    next: ready.slice(0, 20).map((m) => ({ message_id: m.id, lead_id: m.lead_id, ...store(m), to: m.to_address, type: word(m.kind), subject: fillSender(String(m.subject ?? ""), name), text: text(fillSender(String(m.body ?? ""), name)) })),
     waiting: ready.length, held: held.map((m) => ({ message_id: m.id, ...store(m), until: time(m.scheduled_for), subject: m.subject })).slice(0, 50),
     note: "Opens and clicks aren't tracked, on purpose: tracking pixels push cold emails into spam. 'Delivered to their server' means it didn't bounce.",
     summary: lines.join(" "),

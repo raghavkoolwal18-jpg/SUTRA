@@ -210,7 +210,9 @@ async function handleBounce(sender: Sender, mail: InboundMail): Promise<boolean>
     );
     if (!orig) continue;
     await db().from("messages").update({ status: "bounced", error: `${bounce.kind} bounce ${bounce.statusCode ?? ""} ${bounce.reason}`.trim().slice(0, 500) }).eq("id", orig.id);
-    if (bounce.kind === "hard") await db().rpc("set_email_status", { p_kind: "lead", p_id: orig.lead_id, p_status: "invalid" });
+    // A refusal is an answer too: writing to the same address again only bounces again. A full inbox may empty,
+    // and a refusal of our own mailbox says nothing about the store.
+    if (bounce.kind === "hard" || (bounce.kind === "block" && !bounce.senderBlocked)) await db().rpc("set_email_status", { p_kind: "lead", p_id: orig.lead_id, p_status: "invalid" });
     await logEvent("email_bounced", "system", { sender: sender.email, recipient: rcpt, kind: bounce.kind, code: bounce.statusCode, sender_blocked: bounce.senderBlocked }, orig.lead_id);
   }
   const code = bounce.statusCode ?? "no code";

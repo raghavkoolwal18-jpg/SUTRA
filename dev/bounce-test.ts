@@ -102,6 +102,9 @@ check("5.1.10 recipient not found",
   { kind: "hard", code: "5.1.10", reason: /RecipientNotFound/ });
 check("5.4.1 unknown address at a Microsoft 365 recipient",
   parseBounce(mail(m365("5.4.1", `Reported error:\t550 5.4.1 Recipient address rejected: Access denied. AS(201806281) ${STAMP}`))), { kind: "hard", code: "5.4.1" });
+check("5.7.1 relay access denied: their server doesn't know the address",
+  parseBounce(mail(`This is the mail system.\n\nFinal-Recipient: rfc822; ${RCPT}\nAction: failed\nStatus: 5.7.1\nDiagnostic-Code: smtp; 554 5.7.1 <${RCPT}>: Relay access denied`)),
+  { kind: "hard", code: "5.7.1", reason: /Relay access denied/ });
 check("5.7.1 recipient policy",
   parseBounce(mail(`This is the mail system at host mx.sutra-mail.example.\n\n<${RCPT}>: host mx.shop.example.com[5.101.12.3] said: 550 5.7.1\n    Message rejected by recipient policy (in reply to end of DATA command)\n\nFinal-Recipient: rfc822; ${RCPT}\nAction: failed\nStatus: 5.7.1\nDiagnostic-Code: smtp; 550 5.7.1 Message rejected by recipient policy`, { fromEmail: "mailer-daemon@mx.sutra-mail.example" })),
   { kind: "block", code: "5.7.1", reason: /^550 5\.7\.1 Message rejected by recipient policy/ });
