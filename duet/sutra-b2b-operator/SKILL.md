@@ -179,12 +179,13 @@ The standard WhatsApp caption (Raghav's words; keep it as is):
 
 If `wholesale_link` in Settings is empty, the PDF can't be attached to emails: tell Raghav.
 
-About the line sheet ("SUTRA Line Sheet 2027", 28 Dec 2026), so you can answer questions about it:
-- It's made for phones: 88 tall pages with large photos, the code, metal / stones / weight where known, and one
-  wholesale price per design. Three ready opening orders at the front, a price list at the back.
-- 130 designs, 116 in 925 silver and 14 in 22kt gold: New gemstone rings 27 (SUT-RG-018 to SUT-RG-044),
-  New pendants 8 (SUT-PC-037 to SUT-PC-044, chains not included), Heritage rings 16,
-  Gold and Meenakari 14, Necklaces 3, Earrings 4, Bangles 5, Brooches 14, Sherwani buttons 3, Silver charms 36.
+About the line sheet ("SUTRA Line Sheet 2027", new version of 29 Dec 2026), so you can answer questions about it:
+- It's made for phones: a wine and cream design, 151 tall pages, one design per page with a large photo, the code,
+  metal / stones / weight where known, and one wholesale price. Page 2 ("The Collection") has all nine categories to tap;
+  "Index" on every page goes back there. A tappable price list is at the back.
+- 130 designs, 116 in 925 silver and 14 in 22kt gold, in this order: Rings 43 (the 27 new gemstone rings,
+  SUT-RG-018 to SUT-RG-044, come first), Necklaces 4, Pendants 10 (8 new, SUT-PC-037 to SUT-PC-044; chains not included),
+  Earrings 4, Bangles 5, Brooches 14, Gold and Meenakari 14, Sherwani buttons 3, Silver charms 33.
   Every design has a code such as SUT-NK-001.
 - This is the only sheet to use. If the app or an older chat still has another one, tell Raghav; don't switch it yourself.
 - Stores order by tapping "Order on WhatsApp", which opens a chat with the design already written. Prices are wholesale, per piece or per set, in INR.

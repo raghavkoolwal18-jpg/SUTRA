@@ -31,7 +31,7 @@ const checks = {
     where status = 'active' and chat_step = 4 and chat_due_at is not null group by 1 order by 1 limit 15`,
   queued_by_kind: `select channel, kind, count(*) from messages where direction = 'out' and status = 'queued' group by 1, 2 order by 1, 2`,
   mailbox_today: `select email, paused, today_cap, new_sent_today, followup_cap_today, followup_sent_today from sender_stats`,
-  line_sheet_link: `select (value #>> '{}') like '%drive.google.com/file/d/%' as drive_link, (value #>> '{}') like '%1lwGIvda%' as new_sheet
+  line_sheet_link: `select (value #>> '{}') like '%drive.google.com/file/d/%' as drive_link, (value #>> '{}') like '%1FsN9JZz%' as new_sheet
     from settings where key = 'wholesale_link'`,
   links_to_stores: `select (select count(*) from messages where direction = 'out' and status in ('queued','sending') and body ~* '(https?://|www\\.|wholesale_link)') as waiting_messages,
     (select count(*) from drafts where status in ('waiting','approved','failed') and body ~* '(https?://|www\\.)') as waiting_drafts,
